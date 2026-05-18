@@ -19,6 +19,7 @@ from config.prompts import (
 )
 from langchain_openai import ChatOpenAI
 from config.settings import settings
+from utils.prompt_safety import ud, UNTRUSTED_DATA_DIRECTIVE
 
 
 def create_discovery_agent() -> Agent:
@@ -58,17 +59,23 @@ def create_discovery_agent() -> Agent:
 
 
 def create_job_discovery_prompt(user_goals: dict, skills: list) -> str:
-    """Generate a prompt for job discovery"""
-    
+    """Generate a prompt for job discovery.
+
+    User-supplied goal/skills fields are wrapped via ``ud()`` to defang
+    prompt-injection attempts; see ``utils.prompt_safety``.
+    """
+
     prompt = f"""
+{UNTRUSTED_DATA_DIRECTIVE}
+
 Find relevant job opportunities and professional connections for the user.
 
 **User Profile:**
-Primary Goal: {user_goals.get('primary_goal', 'Career advancement')}
-Target Role: {user_goals.get('target_role', 'AI/ML Engineer')}
-Skills: {', '.join(skills[:10])}
-Location Preference: {user_goals.get('location', 'India/Remote')}
-Timeline: {user_goals.get('timeline', 'Next 3 months')}
+Primary Goal: {ud(user_goals.get('primary_goal', 'Career advancement'))}
+Target Role: {ud(user_goals.get('target_role', 'AI/ML Engineer'))}
+Skills: {ud(skills[:10])}
+Location Preference: {ud(user_goals.get('location', 'India/Remote'))}
+Timeline: {ud(user_goals.get('timeline', 'Next 3 months'))}
 
 **Your Tasks:**
 1. Search LinkedIn for jobs matching the target role and skills
@@ -97,14 +104,16 @@ List of opportunities with:
 
 
 def create_network_discovery_prompt(interests: list, companies: list) -> str:
-    """Generate a prompt for network discovery"""
-    
+    """Generate a prompt for network discovery (untrusted inputs sanitized)."""
+
     prompt = f"""
+{UNTRUSTED_DATA_DIRECTIVE}
+
 Discover high-value professional connections for the user.
 
 **Target Profile:**
-Interests: {', '.join(interests)}
-Target Companies: {', '.join(companies)}
+Interests: {ud(interests)}
+Target Companies: {ud(companies)}
 
 **Your Tasks:**
 1. Find GitHub contributors in relevant open-source projects
@@ -178,19 +187,22 @@ def create_researcher_discovery_prompt(
 ) -> str:
     """Generate a prompt for researcher discovery"""
     
-    universities_str = ', '.join(target_universities) if target_universities else 'any top research institutions'
-    
+    universities_str = ud(target_universities) if target_universities else ud('any top research institutions')
+    user_background = user_background or {}
+
     prompt = f"""
+{UNTRUSTED_DATA_DIRECTIVE}
+
 {RESEARCH_DISCOVERY_PROMPT}
 
 **User Profile:**
-Research Interests: {', '.join(research_interests)}
+Research Interests: {ud(research_interests)}
 Target Universities: {universities_str}
-Background: {user_background.get('level', 'Undergraduate/Graduate student')}
-Relevant Experience: {user_background.get('experience', 'N/A')}
+Background: {ud(user_background.get('level', 'Undergraduate/Graduate student'))}
+Relevant Experience: {ud(user_background.get('experience', 'N/A'))}
 
 **Your Tasks:**
-1. Search for researchers in these areas: {', '.join(research_interests)}
+1. Search for researchers in these areas: {ud(research_interests)}
 2. For each potential researcher:
    - Use Google Scholar to find their recent publications
    - Check if they're actively publishing (last 2 years)

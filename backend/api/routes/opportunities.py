@@ -21,19 +21,14 @@ async def discover_opportunities(
     _: None = Depends(rate_limit("opportunity_discover", 30)),
 ):
     """Discover new opportunities using AI agents"""
-    try:
-        crew = DiscoveryCrew(current_user["id"])
-        search_params = {
-            "keywords": keywords,
-            "location": location,
-            "type": opportunity_type
-        }
-        
-        result = crew.discover_opportunities(search_params)
-        
-        return {"opportunities": result, "search_params": search_params}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    crew = DiscoveryCrew(current_user["id"])
+    search_params = {
+        "keywords": keywords,
+        "location": location,
+        "type": opportunity_type,
+    }
+    result = crew.discover_opportunities(search_params)
+    return {"opportunities": result, "search_params": search_params}
 
 
 @router.post("/")
@@ -43,11 +38,10 @@ async def create_opportunity(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Manually create an opportunity"""
-    try:
-        result = await opportunities_repo.create(session, uuid.UUID(current_user["id"]), opportunity.dict())
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    result = await opportunities_repo.create(
+        session, uuid.UUID(current_user["id"]), opportunity.dict()
+    )
+    return result
 
 
 @router.get("/")
@@ -60,32 +54,34 @@ async def get_opportunities(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Get opportunities with filters"""
-    try:
-        opportunities = await opportunities_repo.list(
-            session,
-            uuid.UUID(current_user["id"]),
-            status=status.value if status else None,
-            opportunity_type=opportunity_type.value if opportunity_type else None,
-            min_match_score=min_match_score,
-            limit=limit
-        )
-        return {"opportunities": opportunities, "count": len(opportunities)}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    opportunities = await opportunities_repo.list(
+        session,
+        uuid.UUID(current_user["id"]),
+        status=status.value if status else None,
+        opportunity_type=opportunity_type.value if opportunity_type else None,
+        min_match_score=min_match_score,
+        limit=limit,
+    )
+    return {"opportunities": opportunities, "count": len(opportunities)}
 
 
 @router.put("/{opportunity_id}")
-async def update_opportunity(opportunity_id: str, update: OpportunityUpdate, session: AsyncSession = Depends(get_db_session)):
-    """Update an opportunity"""
-    try:
-        result = await opportunities_repo.update(
-            session,
-            uuid.UUID(opportunity_id),
-            {k: v for k, v in update.dict().items() if v is not None}
-        )
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+async def update_opportunity(
+    opportunity_id: str,
+    update: OpportunityUpdate,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """Update an opportunity — scoped to the authenticated user."""
+    result = await opportunities_repo.update(
+        session,
+        uuid.UUID(opportunity_id),
+        uuid.UUID(current_user["id"]),
+        {k: v for k, v in update.dict().items() if v is not None},
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Opportunity not found")
+    return result
 
 
 @router.get("/top")
@@ -95,15 +91,13 @@ async def get_top_opportunities(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Get top opportunities by match score"""
-    try:
-        opportunities = await opportunities_repo.list(
-            session,
-            uuid.UUID(current_user["id"]),
-            min_match_score=7,
-            limit=limit
-        )
-        # Sort by match score
-        sorted_opps = sorted(opportunities, key=lambda x: x.get('match_score', 0), reverse=True)
-        return {"opportunities": sorted_opps[:limit]}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    opportunities = await opportunities_repo.list(
+        session,
+        uuid.UUID(current_user["id"]),
+        min_match_score=7,
+        limit=limit,
+    )
+    sorted_opps = sorted(
+        opportunities, key=lambda x: x.get("match_score", 0), reverse=True
+    )
+    return {"opportunities": sorted_opps[:limit]}

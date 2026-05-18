@@ -86,13 +86,14 @@ class ContactsRepository(BaseRepository):
         self,
         session: AsyncSession,
         record_id: UUID,
+        user_id: UUID,
         data: Dict[str, Any],
     ) -> Dict[str, Any]:
-        """Update a contact."""
+        """Update a contact owned by ``user_id``."""
         for col in ("metadata", "publications"):
             if col in data and isinstance(data[col], (dict, list)):
                 data[col] = json.dumps(data[col])
-        return await super().update(session, record_id, data)
+        return await super().update(session, record_id, user_id, data)
 
     async def search_by_tag(
         self,

@@ -7,6 +7,7 @@ from config.prompts import (
 )
 from langchain_openai import ChatOpenAI
 from config.settings import settings
+from utils.prompt_safety import ud, UNTRUSTED_DATA_DIRECTIVE
 
 
 def create_profile_agent(user_id: str = None) -> Agent:
@@ -44,17 +45,24 @@ def create_profile_agent(user_id: str = None) -> Agent:
 
 
 def create_profile_analysis_prompt(opportunity: dict, user_id: str) -> str:
-    """Generate a prompt for profile analysis against an opportunity"""
-    
+    """Generate a prompt for profile analysis against an opportunity.
+
+    All opportunity fields originate from scrapers or third-party APIs and
+    are therefore untrusted. They are wrapped via ``ud()`` so the model
+    cannot be tricked into following injected instructions.
+    """
+
     prompt = f"""
+{UNTRUSTED_DATA_DIRECTIVE}
+
 Analyze the user's profile for fit with this opportunity:
 
 **Opportunity Details:**
-Title: {opportunity.get('title', 'N/A')}
-Company: {opportunity.get('company', 'N/A')}
-Type: {opportunity.get('opportunity_type', 'N/A')}
-Requirements: {', '.join(opportunity.get('requirements', []))}
-Description: {opportunity.get('description', 'N/A')}
+Title: {ud(opportunity.get('title', 'N/A'))}
+Company: {ud(opportunity.get('company', 'N/A'))}
+Type: {ud(opportunity.get('opportunity_type', 'N/A'))}
+Requirements: {ud(opportunity.get('requirements', []))}
+Description: {ud(opportunity.get('description', 'N/A'))}
 
 **Your Task:**
 1. Query the user's profile for relevant skills, projects, and experiences

@@ -121,17 +121,26 @@ def check_followups_task():
 def send_approved_messages_task():
     """Send messages that have been approved, with human-like timing"""
     try:
-        # Check system pause status
         from api.routes.system import is_system_paused
-        if is_system_paused():
-            return {"task": "send_approved_messages", "skipped": True, "reason": "system_paused"}
 
         async def run_send():
             results = []
+            # TODO(supabase-migration): replace the hardcoded user list
+            # with a query against auth.users once the Supabase migration
+            # lands. For now this iterates whatever ids are provided.
             user_ids = ["demo-user"]
             sessionmaker = get_sessionmaker()
-            
+
             for user_id in user_ids:
+                # Skip users that have paused their automation.
+                if is_system_paused(user_id):
+                    results.append({
+                        "user_id": user_id,
+                        "skipped": True,
+                        "reason": "user_paused",
+                    })
+                    continue
+
                 # Get approved messages
                 async with sessionmaker() as session:
                     messages = await messages_repo.list(session, uuid.UUID(user_id), status="approved", limit=50)
@@ -307,27 +316,34 @@ def analyze_responses_task():
                     messages = await messages_repo.list(session, uuid.UUID(user_id), status="replied", limit=100)
                 
                 analyzed_count = 0
+                user_uuid = uuid.UUID(user_id)
                 for msg in messages:
                     if msg.get('reply_content') and not msg.get('sentiment'):
                         # Analyze sentiment
                         sentiment_data = analyze_response_sentiment(msg['reply_content'])
-                        
-                        # Update message
+
+                        # Update message (scoped to owning user)
                         async with sessionmaker() as session:
                             await messages_repo.update(
                                 session,
                                 msg["id"],
+                                user_uuid,
                                 {"sentiment": sentiment_data["sentiment"], "metadata": sentiment_data},
                             )
-                        
-                        # Update contact priority
+
+                        # Update contact priority (scoped to owning user)
                         async with sessionmaker() as session:
-                            contact = await contacts_repo.get(session, msg["contact_id"])
+                            contact = await contacts_repo.get(session, msg["contact_id"], user_uuid)
                         if contact:
                             priority = calculate_contact_priority(contact, [msg])
                             async with sessionmaker() as session:
-                                await contacts_repo.update(session, msg["contact_id"], {"quality_score": priority})
-                        
+                                await contacts_repo.update(
+                                    session,
+                                    msg["contact_id"],
+                                    user_uuid,
+                                    {"quality_score": priority},
+                                )
+
                         analyzed_count += 1
                 
                 results.append({

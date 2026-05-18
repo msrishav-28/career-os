@@ -82,12 +82,13 @@ class MessagesRepository(BaseRepository):
         self,
         session: AsyncSession,
         record_id: UUID,
+        user_id: UUID,
         data: Dict[str, Any],
     ) -> Dict[str, Any]:
-        """Update a message."""
+        """Update a message owned by ``user_id``."""
         if "metadata" in data and isinstance(data["metadata"], dict):
             data["metadata"] = json.dumps(data["metadata"])
-        return await super().update(session, record_id, data)
+        return await super().update(session, record_id, user_id, data)
 
     async def get_pending_drafts(
         self,
@@ -146,9 +147,17 @@ class MessagesRepository(BaseRepository):
         self,
         session: AsyncSession,
         message_ids: List[str],
+        user_id: UUID,
         new_status: str,
     ) -> int:
-        """Bulk update status for multiple messages."""
+        """
+        Bulk update status for multiple messages scoped to ``user_id``.
+
+        Previously this method accepted ``(session, message_ids, status)``
+        and would silently apply to ANY message id, regardless of owner —
+        a cross-tenant authorization bypass. Callers must now pass the
+        authenticated user's id.
+        """
         if not message_ids:
             return 0
         # Build parameterized IN clause
@@ -156,9 +165,9 @@ class MessagesRepository(BaseRepository):
         in_clause = ", ".join(f":id_{i}" for i in range(len(message_ids)))
         query = text(
             f"UPDATE messages SET status = :status "
-            f"WHERE id IN ({in_clause})"
+            f"WHERE id IN ({in_clause}) AND user_id = :user_id"
         )
-        params = {"status": new_status, **id_params}
+        params = {"status": new_status, "user_id": str(user_id), **id_params}
         result = await session.execute(query, params)
         return result.rowcount
 

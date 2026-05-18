@@ -68,7 +68,7 @@ async def sync_vector_db():
                 for cid in drift["missing_in_vector_db"]:
                     try:
                         from uuid import UUID
-                        contact = await contacts_repo.get(session, UUID(cid))
+                        contact = await contacts_repo.get(session, UUID(cid), UUID(user_id))
                         if contact:
                             await sync_service.sync_contact_create(
                                 session, user_id, contact

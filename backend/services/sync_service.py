@@ -80,7 +80,7 @@ class SyncService:
         """
         from db import contacts_repo
 
-        pg_result = await contacts_repo.update(session, contact_id, update_data)
+        pg_result = await contacts_repo.update(session, contact_id, user_id, update_data)
 
         try:
             contact_text = self._build_contact_text(pg_result)
@@ -112,8 +112,8 @@ class SyncService:
         """
         from db import contacts_repo
 
-        # Step 1: Delete from Postgres
-        deleted = await contacts_repo.delete(session, contact_id)
+        # Step 1: Delete from Postgres (scoped to user_id; defense-in-depth)
+        deleted = await contacts_repo.delete(session, contact_id, user_id)
 
         # Step 2: Delete from Vector DB
         try:

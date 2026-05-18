@@ -17,11 +17,10 @@ async def create_contact(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Create a new contact"""
-    try:
-        result = await contacts_repo.create(session, uuid.UUID(current_user["id"]), contact.dict())
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    result = await contacts_repo.create(
+        session, uuid.UUID(current_user["id"]), contact.dict()
+    )
+    return result
 
 
 @router.get("/")
@@ -33,43 +32,49 @@ async def get_contacts(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Get contacts with optional filters"""
-    try:
-        contacts = await contacts_repo.list(
-            session,
-            uuid.UUID(current_user["id"]),
-            status=status.value if status else None,
-            contact_type=contact_type.value if contact_type else None,
-            limit=limit
-        )
-        return {"contacts": contacts, "count": len(contacts)}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    contacts = await contacts_repo.list(
+        session,
+        uuid.UUID(current_user["id"]),
+        status=status.value if status else None,
+        contact_type=contact_type.value if contact_type else None,
+        limit=limit,
+    )
+    return {"contacts": contacts, "count": len(contacts)}
 
 
 @router.get("/{contact_id}")
-async def get_contact(contact_id: str, session: AsyncSession = Depends(get_db_session)):
-    """Get a single contact by ID"""
-    try:
-        contact = await contacts_repo.get(session, uuid.UUID(contact_id))
-        if not contact:
-            raise HTTPException(status_code=404, detail="Contact not found")
-        return contact
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+async def get_contact(
+    contact_id: str,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """Get a single contact by ID — scoped to the authenticated user."""
+    contact = await contacts_repo.get(
+        session, uuid.UUID(contact_id), uuid.UUID(current_user["id"])
+    )
+    if not contact:
+        # 404 (not 403) so we don't leak existence of other users' rows.
+        raise HTTPException(status_code=404, detail="Contact not found")
+    return contact
 
 
 @router.put("/{contact_id}")
-async def update_contact(contact_id: str, update: ContactUpdate, session: AsyncSession = Depends(get_db_session)):
-    """Update a contact"""
-    try:
-        result = await contacts_repo.update(
-            session,
-            uuid.UUID(contact_id),
-            {k: v for k, v in update.dict().items() if v is not None}
-        )
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+async def update_contact(
+    contact_id: str,
+    update: ContactUpdate,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """Update a contact — scoped to the authenticated user."""
+    result = await contacts_repo.update(
+        session,
+        uuid.UUID(contact_id),
+        uuid.UUID(current_user["id"]),
+        {k: v for k, v in update.dict().items() if v is not None},
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    return result
 
 
 @router.get("/pipeline/summary")
@@ -77,14 +82,15 @@ async def get_pipeline_summary(
     session: AsyncSession = Depends(get_db_session),
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    """Get contact pipeline summary (count by status)"""
-    try:
-        all_contacts = await contacts_repo.list(session, uuid.UUID(current_user["id"]), limit=1000)
-        
-        summary = {}
-        for status in ContactStatus:
-            summary[status.value] = len([c for c in all_contacts if c.get('status') == status.value])
-        
-        return summary
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    """
+    Get contact pipeline summary (count by status).
+
+    Uses a single GROUP BY query instead of loading all contacts into
+    memory and counting in Python (the previous O(n) implementation).
+    """
+    counts = await contacts_repo.count_by_status(
+        session, uuid.UUID(current_user["id"])
+    )
+    # Ensure every known status is present, defaulting to 0
+    summary = {status.value: counts.get(status.value, 0) for status in ContactStatus}
+    return summary

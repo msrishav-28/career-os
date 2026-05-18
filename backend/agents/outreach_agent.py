@@ -11,6 +11,7 @@ from config.prompts import (
 )
 from langchain_openai import ChatOpenAI
 from config.settings import settings
+from utils.prompt_safety import ud, UNTRUSTED_DATA_DIRECTIVE
 import re
 
 
@@ -49,23 +50,30 @@ def create_outreach_agent() -> Agent:
 
 
 def create_outreach_prompt(contact: dict, user_profile: dict, context: str) -> str:
-    """Generate a prompt for outreach message creation"""
-    
+    """Generate a prompt for outreach message creation.
+
+    All user-supplied fields are wrapped via ``ud()`` so the model treats
+    them as untrusted data, not instructions. See
+    ``utils.prompt_safety`` for details.
+    """
+
     prompt = f"""
+{UNTRUSTED_DATA_DIRECTIVE}
+
 Generate a personalized outreach message for this contact.
 
 **Contact Information:**
-Name: {contact.get('name')}
-Title: {contact.get('title', 'N/A')}
-Company: {contact.get('company', 'N/A')}
-Recent Activity: {contact.get('recent_activity', 'Not available')}
-Why Reaching Out: {context}
+Name: {ud(contact.get('name'))}
+Title: {ud(contact.get('title', 'N/A'))}
+Company: {ud(contact.get('company', 'N/A'))}
+Recent Activity: {ud(contact.get('recent_activity', 'Not available'))}
+Why Reaching Out: {ud(context)}
 
 **User Profile:**
-Name: {user_profile.get('name')}
-Background: {user_profile.get('background')}
-Relevant Projects: {user_profile.get('relevant_projects', [])}
-Shared Interests: {user_profile.get('shared_interests', [])}
+Name: {ud(user_profile.get('name'))}
+Background: {ud(user_profile.get('background'))}
+Relevant Projects: {ud(user_profile.get('relevant_projects', []))}
+Shared Interests: {ud(user_profile.get('shared_interests', []))}
 
 **Quality Criteria:**
 {OUTREACH_QUALITY_CRITERIA}
@@ -234,36 +242,38 @@ def create_research_outreach_prompt(researcher: dict, user_profile: dict, campai
     # Extract researcher's most recent publication
     publications = researcher.get('publications', [])
     recent_pub = publications[0] if publications else {'title': 'N/A', 'year': 'N/A'}
-    
+
     prompt = f"""
+{UNTRUSTED_DATA_DIRECTIVE}
+
 Generate a research internship inquiry email for this researcher.
 
 **Researcher Profile:**
-Name: {researcher.get('name')}
-Affiliation: {researcher.get('company', researcher.get('affiliation', 'N/A'))}
-Research Areas: {', '.join(researcher.get('research_areas', []))}
+Name: {ud(researcher.get('name'))}
+Affiliation: {ud(researcher.get('company', researcher.get('affiliation', 'N/A')))}
+Research Areas: {ud(researcher.get('research_areas', []))}
 Recent Publications:
 """
-    
-    # Add up to 3 recent publications
+
+    # Add up to 3 recent publications (titles/years wrapped as untrusted)
     for i, pub in enumerate(publications[:3], 1):
-        prompt += f"  {i}. {pub.get('title', 'N/A')} ({pub.get('year', 'N/A')})\n"
-    
+        prompt += f"  {i}. {ud(pub.get('title', 'N/A'))} ({ud(pub.get('year', 'N/A'))})\n"
+
     prompt += f"""
-Lab URL: {researcher.get('lab_url', 'N/A')}
-Match Score: {researcher.get('quality_score', 'N/A')}/10
+Lab URL: {ud(researcher.get('lab_url', 'N/A'))}
+Match Score: {ud(researcher.get('quality_score', 'N/A'))}/10
 
 **Your Profile:**
-Name: {user_profile.get('name')}
-Affiliation: {user_profile.get('affiliation', user_profile.get('university', 'N/A'))}
-Research Interests: {', '.join(user_profile.get('research_interests', []))}
-Relevant Projects: {', '.join(user_profile.get('projects', [])[:2])}
-Technical Background: {user_profile.get('technical_skills', 'N/A')}
+Name: {ud(user_profile.get('name'))}
+Affiliation: {ud(user_profile.get('affiliation', user_profile.get('university', 'N/A')))}
+Research Interests: {ud(user_profile.get('research_interests', []))}
+Relevant Projects: {ud(user_profile.get('projects', [])[:2])}
+Technical Background: {ud(user_profile.get('technical_skills', 'N/A'))}
 
 **Campaign Context:**
-Timeline: {campaign_context.get('timeline', 'Summer 2025')}
-Duration: {campaign_context.get('duration', '10-12 weeks')}
-Goals: {campaign_context.get('goals', 'Gain research experience')}
+Timeline: {ud(campaign_context.get('timeline', 'Summer 2025'))}
+Duration: {ud(campaign_context.get('duration', '10-12 weeks'))}
+Goals: {ud(campaign_context.get('goals', 'Gain research experience'))}
 
 **Quality Criteria:**
 {RESEARCH_OUTREACH_CRITERIA}

@@ -12,24 +12,27 @@ logger = logging.getLogger(__name__)
 
 @celery_app.task(name='tasks.agent_tasks.generate_outreach_async')
 def generate_outreach_async(user_id: str, contact_id: str, context: str):
-    """Async task to generate outreach message"""
+    """Async task to generate outreach message — scoped to ``user_id``."""
     try:
         async def run_generation():
             sessionmaker = get_sessionmaker()
             async with sessionmaker() as session:
-                contact = await contacts_repo.get(session, uuid.UUID(contact_id))
+                # contacts_repo.get now requires user_id so a task
+                # spawned with one user_id can't accidentally fetch
+                # another user's contact.
+                contact = await contacts_repo.get(
+                    session, uuid.UUID(contact_id), uuid.UUID(user_id)
+                )
                 if not contact:
                     return {"error": "Contact not found"}
-            
+
                 crew = OutreachCrew(user_id)
                 result = crew.generate_outreach(contact, context)
-            
+
                 return {"result": result, "contact_id": contact_id}
-        
-        result = asyncio.run(run_generation())
-        
-        return result
-    
+
+        return asyncio.run(run_generation())
+
     except Exception as e:
         logger.exception("generate_outreach_async failed")
         return {"error": str(e), "status": "failed"}
@@ -80,7 +83,9 @@ def auto_followup_generation(user_id: str, message_id: str):
                 if not original_msg:
                     return {"error": "Message not found"}
             
-                contact = await contacts_repo.get(session, original_msg["contact_id"])
+                contact = await contacts_repo.get(
+                    session, original_msg["contact_id"], uuid.UUID(user_id)
+                )
             
                 crew = OutreachCrew(user_id)
                 context = f"Follow-up to previous message about {original_msg.get('subject', 'our conversation')}"

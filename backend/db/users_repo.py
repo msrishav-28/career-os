@@ -1,5 +1,11 @@
 """
-Repository for the ``users`` table.
+Repository for the legacy ``users`` table.
+
+This table is being phased out in favour of Supabase Auth (which owns
+``auth.users``) plus a domain-specific ``profiles`` table. Until that
+migration lands, this repo keeps the existing schema working but goes
+through ``BaseRepository`` with ``user_id_column='id'`` so the new
+defense-in-depth user_id filtering is consistent across the codebase.
 """
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
@@ -12,10 +18,13 @@ from db.base_repo import BaseRepository
 
 class UsersRepository(BaseRepository):
     table_name = "users"
+    # The users table's primary key IS the user id, so the ownership
+    # column is the PK itself.
+    user_id_column = "id"
 
     async def get_by_id(self, session: AsyncSession, user_id: UUID) -> Optional[Dict[str, Any]]:
-        """Get user by ID."""
-        return await self.get(session, user_id)
+        """Get user by ID — equivalent to ``get(session, user_id, user_id)``."""
+        return await self.get(session, user_id, user_id)
 
     async def get_by_email(self, session: AsyncSession, email: str) -> Optional[Dict[str, Any]]:
         """Look up a user by email address."""
@@ -54,18 +63,23 @@ class UsersRepository(BaseRepository):
         row = result.mappings().first()
         return dict(row) if row else data
 
-    async def update(
+    async def update(  # type: ignore[override]
         self,
         session: AsyncSession,
         user_id: UUID,
         data: Dict[str, Any],
     ) -> Dict[str, Any]:
-        """Update user record."""
+        """
+        Update user record. Convenience signature without separate
+        record_id — for the users table they are the same value.
+
+        Serializes JSONB columns before delegating to the base implementation.
+        """
         # Serialize JSONB columns
         for col in ("profile_data", "settings"):
             if col in data and isinstance(data[col], dict):
                 data[col] = json.dumps(data[col])
-        return await super().update(session, user_id, data)
+        return await super().update(session, user_id, user_id, data)
 
 
 users_repo = UsersRepository()

@@ -166,28 +166,20 @@ async def set_objectives(
     Per API_CONTRACTS.md §3: POST /onboarding/objectives
     Saves target roles, companies, locations, and exclusions.
     """
-    try:
-        # Update user settings with objectives
-        await users_repo.update(
-            session,
-            uuid.UUID(current_user["id"]),
-            {
-                "settings": json.dumps({
-                    "target_roles": objectives.target_roles,
-                    "target_companies": objectives.target_companies,
-                    "locations": objectives.locations,
-                    "exclusions": objectives.exclusions or {},
-                    "onboarding_completed_at": datetime.now(timezone.utc).isoformat(),
-                }),
-            },
-        )
-
-        return {
-            "success": True,
-            "data": {"objectives_saved": True},
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    await users_repo.update(
+        session,
+        uuid.UUID(current_user["id"]),
+        {
+            "settings": json.dumps({
+                "target_roles": objectives.target_roles,
+                "target_companies": objectives.target_companies,
+                "locations": objectives.locations,
+                "exclusions": objectives.exclusions or {},
+                "onboarding_completed_at": datetime.now(timezone.utc).isoformat(),
+            }),
+        },
+    )
+    return {"success": True, "data": {"objectives_saved": True}}
 
 
 @router.post("/simulate")
@@ -201,43 +193,36 @@ async def run_simulation(
     Per API_CONTRACTS.md §3: POST /onboarding/simulate
     Provides a preview of what the system will find.
     """
-    try:
-        uid = uuid.UUID(current_user["id"])
+    uid = uuid.UUID(current_user["id"])
 
-        # Get user's existing profile/settings for context
-        user = await users_repo.get_by_id(session, uid)
-        user_settings = user.get("settings") if user else {}
-        if isinstance(user_settings, str):
-            user_settings = json.loads(user_settings)
+    user = await users_repo.get_by_id(session, uid)
+    user_settings = user.get("settings") if user else {}
+    if isinstance(user_settings, str):
+        user_settings = json.loads(user_settings)
 
-        # Get existing contacts for baseline
-        existing_contacts = await contacts_repo.list(session, uid, limit=5)
+    existing_contacts = await contacts_repo.list(session, uid, limit=5)
 
-        # Build simulation response
-        # In production this would use the DiscoveryCrew to estimate
-        sample_contacts = []
-        for c in existing_contacts[:3]:
-            sample_contacts.append({
-                "name": c.get("name", ""),
-                "title": c.get("title", ""),
-                "company": c.get("company", ""),
-            })
-
-        # Estimate based on target companies/roles
-        target_companies = (user_settings or {}).get("target_companies", [])
-        target_roles = (user_settings or {}).get("target_roles", [])
-        estimated_matches = max(50, len(target_companies) * 30 + len(target_roles) * 20)
-
-        return {
-            "success": True,
-            "data": {
-                "estimated_matches": estimated_matches,
-                "sample_contacts": sample_contacts,
-                "confidence": "high" if target_companies and target_roles else "medium",
-            },
+    sample_contacts = [
+        {
+            "name": c.get("name", ""),
+            "title": c.get("title", ""),
+            "company": c.get("company", ""),
         }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        for c in existing_contacts[:3]
+    ]
+
+    target_companies = (user_settings or {}).get("target_companies", [])
+    target_roles = (user_settings or {}).get("target_roles", [])
+    estimated_matches = max(50, len(target_companies) * 30 + len(target_roles) * 20)
+
+    return {
+        "success": True,
+        "data": {
+            "estimated_matches": estimated_matches,
+            "sample_contacts": sample_contacts,
+            "confidence": "high" if target_companies and target_roles else "medium",
+        },
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -249,16 +234,20 @@ def _extract_resume_data(upload_id: str, content: bytes, filename: str):
 
     In production, delegate to an AI agent via Celery.
     For now, mark as complete with placeholder extraction.
+
+    IMPORTANT: this must MERGE into the existing Redis blob (which already
+    contains ``user_id`` and ``uploaded_at``) rather than overwrite it —
+    the status endpoint relies on ``user_id`` for ownership checks.
     """
+    existing = redis_service.get_json(_upload_key(upload_id)) or {}
+
     try:
-        # Attempt basic text extraction
         text_content = ""
         try:
             text_content = content.decode("utf-8", errors="ignore")
         except Exception:
             pass
 
-        # Basic extraction heuristics
         extracted = {
             "name": "",
             "email": "",
@@ -267,14 +256,12 @@ def _extract_resume_data(upload_id: str, content: bytes, filename: str):
             "education": [],
         }
 
-        # Extract email-like patterns
         import re
         email_pattern = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
         emails = email_pattern.findall(text_content)
         if emails:
             extracted["email"] = emails[0]
 
-        # Common tech skills detection
         skill_keywords = [
             "Python", "JavaScript", "TypeScript", "React", "Node.js",
             "Machine Learning", "Deep Learning", "PyTorch", "TensorFlow",
@@ -286,18 +273,8 @@ def _extract_resume_data(upload_id: str, content: bytes, filename: str):
             if skill.lower() in text_content.lower():
                 extracted["skills"].append(skill)
 
-        # Update Redis with results
-        redis_service.set_json(
-            _upload_key(upload_id),
-            {
-                "status": "complete",
-                "extracted_data": extracted,
-            },
-            expiry=3600,
-        )
+        existing.update({"status": "complete", "extracted_data": extracted})
+        redis_service.set_json(_upload_key(upload_id), existing, expiry=3600)
     except Exception:
-        redis_service.set_json(
-            _upload_key(upload_id),
-            {"status": "failed", "extracted_data": None},
-            expiry=3600,
-        )
+        existing.update({"status": "failed", "extracted_data": None})
+        redis_service.set_json(_upload_key(upload_id), existing, expiry=3600)

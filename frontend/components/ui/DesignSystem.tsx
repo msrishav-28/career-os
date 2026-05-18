@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { HolographicCard } from '@/components/ui/HolographicCard'
 import { clsx } from 'clsx'
@@ -11,7 +11,11 @@ import { clsx } from 'clsx'
 export function AnalysisLoader({ steps }: { steps: string[] }) {
   const [currentStep, setCurrentStep] = useState(0)
 
-  useState(() => {
+  // Previously this was `useState(() => { setInterval... return cleanup })`,
+  // which silently stored the cleanup function as the initial state and
+  // leaked the interval for the component's lifetime. useEffect is the
+  // correct hook for timer side-effects.
+  useEffect(() => {
     const interval = setInterval(() => {
       setCurrentStep((prev) => {
         if (prev >= steps.length - 1) {
@@ -22,7 +26,7 @@ export function AnalysisLoader({ steps }: { steps: string[] }) {
       })
     }, 800)
     return () => clearInterval(interval)
-  })
+  }, [steps.length])
 
   return (
     <div className="font-mono text-xs space-y-1">

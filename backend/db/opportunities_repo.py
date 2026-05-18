@@ -82,12 +82,13 @@ class OpportunitiesRepository(BaseRepository):
         self,
         session: AsyncSession,
         record_id: UUID,
+        user_id: UUID,
         data: Dict[str, Any],
     ) -> Dict[str, Any]:
-        """Update an opportunity."""
+        """Update an opportunity owned by ``user_id``."""
         if "metadata" in data and isinstance(data["metadata"], dict):
             data["metadata"] = json.dumps(data["metadata"])
-        return await super().update(session, record_id, data)
+        return await super().update(session, record_id, user_id, data)
 
 
 opportunities_repo = OpportunitiesRepository()

@@ -7,6 +7,7 @@ from config.prompts import (
 from langchain_openai import ChatOpenAI
 from config.settings import settings
 from datetime import datetime, timedelta
+from utils.prompt_safety import ud, UNTRUSTED_DATA_DIRECTIVE
 
 
 def create_crm_agent() -> Agent:
@@ -38,24 +39,26 @@ def create_crm_agent() -> Agent:
 
 
 def create_followup_analysis_prompt(messages: list, contact: dict) -> str:
-    """Generate prompt for follow-up analysis"""
-    
+    """Generate prompt for follow-up analysis (untrusted inputs sanitized)."""
+
     prompt = f"""
+{UNTRUSTED_DATA_DIRECTIVE}
+
 Analyze the conversation history and determine follow-up strategy.
 
 **Contact Information:**
-Name: {contact.get('name')}
-Company: {contact.get('company')}
-Status: {contact.get('status')}
-Quality Score: {contact.get('quality_score')}/10
+Name: {ud(contact.get('name'))}
+Company: {ud(contact.get('company'))}
+Status: {ud(contact.get('status'))}
+Quality Score: {ud(contact.get('quality_score'))}/10
 
 **Message History:**
 """
     for msg in messages:
-        prompt += f"\n- {msg.get('sent_at')}: Sent via {msg.get('platform')}"
-        prompt += f"\n  Status: {msg.get('status')}"
+        prompt += f"\n- {ud(msg.get('sent_at'))}: Sent via {ud(msg.get('platform'))}"
+        prompt += f"\n  Status: {ud(msg.get('status'))}"
         if msg.get('reply_content'):
-            prompt += f"\n  Reply: {msg.get('reply_content')[:100]}..."
+            prompt += f"\n  Reply: {ud(msg.get('reply_content', '')[:200])}"
     
     prompt += f"""
 
