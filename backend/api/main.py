@@ -1,49 +1,201 @@
-from fastapi import FastAPI, HTTPException, Depends
+"""
+FastAPI application entry point.
+
+Adds the following Phase-1 hardening on top of the existing route mounts:
+
+* Global exception handler — every uncaught exception becomes a
+  sanitized ``{"detail": "Internal error", "request_id": "..."}``
+  response. Full traceback goes to logs + Sentry. Previously each route
+  hand-rolled ``except Exception as e: HTTPException(500, str(e))``
+  which leaked stack traces, DB error strings, and OpenAI error
+  messages to clients.
+* CORS — wildcard origins removed in dev unless explicitly opted in.
+  Local dev defaults to ``http://localhost:3000``. Production refuses
+  to start with no ``ALLOWED_ORIGINS`` set (enforced in settings).
+* Health check — DB ping and Redis ping wrapped in
+  ``asyncio.wait_for`` with a 2-second budget each. Previously a slow
+  Redis connection could hang the endpoint indefinitely.
+* Request-ID middleware — every request gets a UUID that surfaces in
+  the response header and any exception payload, so support tickets
+  can be cross-referenced against Sentry events.
+"""
+from fastapi import FastAPI, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
-from config.settings import settings
-import sentry_sdk
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.base import BaseHTTPMiddleware
+import asyncio
+import logging
+import uuid
+
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
+
+from config.settings import settings
 from db.session import get_db_session
 from services import redis_service
 
-# Initialize Sentry if configured
-if settings.SENTRY_DSN:
+# Sentry is optional — if the package isn't installed, the rest of the
+# app still works. This matters for lightweight test environments and
+# CI runs where we don't want to require sentry-sdk just to import.
+try:
+    import sentry_sdk  # type: ignore[import-not-found]
+except ImportError:
+    sentry_sdk = None  # type: ignore[assignment]
+
+# ---------------------------------------------------------------------------
+# Logging — basic config so structured logs go somewhere useful in dev.
+# Production should configure JSON output via uvicorn / fly.io log shipping.
+# ---------------------------------------------------------------------------
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("careeros.api")
+
+
+# ---------------------------------------------------------------------------
+# Sentry
+# ---------------------------------------------------------------------------
+if settings.SENTRY_DSN and sentry_sdk is not None:
     sentry_sdk.init(
         dsn=settings.SENTRY_DSN,
         environment=settings.ENVIRONMENT,
         release=settings.SENTRY_RELEASE,
+        # Scrub potentially sensitive fields out of events before send.
+        send_default_pii=False,
     )
 
-# Create FastAPI app
+
+# ---------------------------------------------------------------------------
+# App
+# ---------------------------------------------------------------------------
 app = FastAPI(
     title="CareerOS API",
     description="AI-powered career acceleration and startup validation platform",
-    version="1.0.0"
+    version="1.0.0",
 )
 
-# CORS origins
-if settings.ENVIRONMENT.lower() in {"production", "prod"}:
-    allowed = [o.strip() for o in (settings.ALLOWED_ORIGINS or "").split(",") if o.strip()]
-    allow_origins = allowed if allowed else []
-else:
-    allow_origins = ["*"]
 
-# CORS middleware
+# ---------------------------------------------------------------------------
+# Request-ID middleware
+# ---------------------------------------------------------------------------
+class RequestIDMiddleware(BaseHTTPMiddleware):
+    """Stamps a unique request id on every request/response."""
+
+    async def dispatch(self, request: Request, call_next):
+        request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        request.state.request_id = request_id
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+        return response
+
+
+app.add_middleware(RequestIDMiddleware)
+
+
+# ---------------------------------------------------------------------------
+# CORS
+# ---------------------------------------------------------------------------
+def _resolve_cors_origins() -> list[str]:
+    """
+    Resolve the CORS allowed-origin list.
+
+    - Production: settings validator already required ALLOWED_ORIGINS to
+      be non-empty, so we just parse it.
+    - Non-production: parse ALLOWED_ORIGINS if set, else fall back to
+      localhost:3000 (the Next.js dev server). We deliberately do NOT
+      default to ``["*"]`` because we ``allow_credentials=True`` and
+      browsers reject the wildcard+credentials combination anyway.
+    """
+    raw = (settings.ALLOWED_ORIGINS or "").strip()
+    if raw:
+        return [o.strip() for o in raw.split(",") if o.strip()]
+    if settings.is_production:
+        # Should never reach here because the validator throws first,
+        # but be defensive.
+        return []
+    return ["http://localhost:3000"]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=allow_origins,
+    allow_origins=_resolve_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
 )
 
-# Import routers
-from api.routes import contacts, campaigns, messages, opportunities, profile, analytics, tasks
-from api.routes import system, onboarding, webhooks, feature_flags, admin
-from auth.routes import router as auth_router
 
-# Include routers
+# ---------------------------------------------------------------------------
+# Global exception handlers
+# ---------------------------------------------------------------------------
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    """
+    Pass through intentional HTTP exceptions (404, 401, 403, etc).
+
+    We still attach the request id so support can cross-reference, but
+    we do NOT scrub the detail because route handlers raise these with
+    user-safe messages.
+    """
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "detail": exc.detail,
+            "request_id": getattr(request.state, "request_id", None),
+        },
+        headers={"X-Request-ID": getattr(request.state, "request_id", "")},
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """
+    Catch-all for unexpected errors.
+
+    Returns a sanitized payload so we don't leak stack traces, DB
+    error strings, or LLM provider error details to clients. Full
+    context goes to logs + Sentry, indexed by request id.
+    """
+    request_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
+    logger.exception(
+        "Unhandled exception",
+        extra={
+            "request_id": request_id,
+            "path": request.url.path,
+            "method": request.method,
+        },
+    )
+    # Sentry captures via the exception hook automatically when configured,
+    # but tag it with request id explicitly so the breadcrumb links up.
+    if settings.SENTRY_DSN and sentry_sdk is not None:
+        with sentry_sdk.push_scope() as scope:
+            scope.set_tag("request_id", request_id)
+            scope.set_context(
+                "request",
+                {"method": request.method, "path": request.url.path},
+            )
+            sentry_sdk.capture_exception(exc)
+
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal error", "request_id": request_id},
+        headers={"X-Request-ID": request_id},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Routers
+# ---------------------------------------------------------------------------
+from api.routes import contacts, campaigns, messages, opportunities, profile, analytics, tasks  # noqa: E402
+from api.routes import system, onboarding, webhooks, feature_flags, admin  # noqa: E402
+from auth.routes import router as auth_router  # noqa: E402
+
+# The legacy custom-JWT /auth router is kept mounted during the Supabase
+# Auth transition. It will be removed once the frontend has fully cut
+# over to Supabase sessions.
 app.include_router(auth_router, prefix="/auth", tags=["auth"])
 app.include_router(profile.router, prefix="/api/profile", tags=["profile"])
 app.include_router(contacts.router, prefix="/api/contacts", tags=["contacts"])
@@ -59,33 +211,51 @@ app.include_router(feature_flags.router, prefix="/api/feature-flags", tags=["fea
 app.include_router(admin.router, prefix="/admin", tags=["admin"])
 
 
+# ---------------------------------------------------------------------------
+# Root + health
+# ---------------------------------------------------------------------------
 @app.get("/")
 async def root():
     return {
         "message": "CareerOS API",
         "version": "1.0.0",
-        "status": "running"
+        "status": "running",
     }
+
+
+# Health-check budget per dependency. Keep small — the endpoint should
+# answer quickly even when something is wrong.
+_HEALTH_TIMEOUT_S = 2.0
+
+
+async def _check_db(session: AsyncSession) -> bool:
+    try:
+        await asyncio.wait_for(session.execute(text("SELECT 1")), timeout=_HEALTH_TIMEOUT_S)
+        return True
+    except (asyncio.TimeoutError, Exception):  # noqa: BLE001
+        return False
+
+
+async def _check_redis() -> bool:
+    try:
+        # redis-py's ping is blocking; run it in a thread + cap with wait_for.
+        await asyncio.wait_for(
+            asyncio.to_thread(redis_service.client.ping),
+            timeout=_HEALTH_TIMEOUT_S,
+        )
+        return True
+    except (asyncio.TimeoutError, Exception):  # noqa: BLE001
+        return False
 
 
 @app.get("/health")
 async def health_check(session: AsyncSession = Depends(get_db_session)):
-    """Health check endpoint (DB + Redis)"""
-    db_ok = False
-    redis_ok = False
-
-    try:
-        await session.execute(text("SELECT 1"))
-        db_ok = True
-    except Exception:
-        db_ok = False
-
-    try:
-        redis_ok = bool(redis_service.client.ping())
-    except Exception:
-        redis_ok = False
-
+    """Health check (DB + Redis) with per-dependency timeouts."""
+    db_ok, redis_ok = await asyncio.gather(_check_db(session), _check_redis())
     status_str = "healthy" if db_ok and redis_ok else "degraded"
+    # Return 200 even when degraded so a load balancer with a strict
+    # health check doesn't yank us out of rotation for transient Redis
+    # blips. Use the JSON payload to drive alerting.
     return {
         "status": status_str,
         "environment": settings.ENVIRONMENT,

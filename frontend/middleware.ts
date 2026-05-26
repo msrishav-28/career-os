@@ -1,45 +1,73 @@
-import { NextRequest, NextResponse } from 'next/server'
-
 /**
- * Next.js middleware — protects /dashboard/* routes.
- * Public routes: /, /login, /signup, /onboarding
+ * Next.js edge middleware — real server-side route protection.
+ *
+ * What changed from the previous version:
+ *   The old middleware read `careeros_token` from cookies — a cookie
+ *   the app never set (tokens lived in localStorage). It was security
+ *   theatre that always allowed requests through, relying on a
+ *   client-side hook to redirect. That hook only ran after hydration,
+ *   so unauthenticated users could briefly see protected page shells.
+ *
+ *   This version uses the Supabase SSR cookie session. Cookies are
+ *   httpOnly + Secure (in prod), refreshed in-flight on every
+ *   request, and the redirect happens on the edge *before* any
+ *   protected page renders. Real protection.
  */
-const PUBLIC_PATHS = ['/', '/login', '/signup', '/onboarding']
+import { NextResponse, type NextRequest } from 'next/server'
+import { updateSession } from '@/lib/supabase/middleware'
 
-export function middleware(request: NextRequest) {
+// Paths that don't require auth.
+const PUBLIC_PATHS = new Set<string>(['/', '/login', '/signup', '/auth/callback'])
+
+// Paths reachable while logged out only.
+const LOGGED_OUT_ONLY = new Set<string>(['/login', '/signup'])
+
+function isPublicPath(pathname: string): boolean {
+  if (PUBLIC_PATHS.has(pathname)) return true
+  // Auth callback subpaths (e.g. /auth/callback?code=...) are always
+  // public — Supabase needs to land here to exchange the OAuth code.
+  if (pathname.startsWith('/auth/')) return true
+  return false
+}
+
+export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
 
-  // Allow public routes
-  if (PUBLIC_PATHS.some((p) => pathname === p)) {
-    return NextResponse.next()
-  }
-
-  // Allow static assets & API routes
+  // Static assets / framework internals — never run auth logic.
   if (
     pathname.startsWith('/_next') ||
-    pathname.startsWith('/api') ||
-    pathname.includes('.')
+    pathname.startsWith('/favicon') ||
+    pathname.includes('.') // images, fonts, etc.
   ) {
     return NextResponse.next()
   }
 
-  // Check for auth token in cookie (set by client-side JS is not available in middleware,
-  // so we use a lightweight cookie check — the real protection is in the auth store hydration)
-  // This is a best-effort redirect for direct URL navigation
-  const token = request.cookies.get('careeros_token')?.value
+  // Refresh Supabase session cookies (handles silent token refresh).
+  const { response, user } = await updateSession(request)
 
-  // Since we use localStorage (not cookies) for token storage,
-  // the middleware can't fully gate access. The client-side useProtectedRoute() hook
-  // handles the actual redirect. This middleware is a progressive enhancement.
-  if (!token && pathname.startsWith('/dashboard')) {
-    // We allow through but let the client-side hook handle the redirect.
-    // This avoids blocking legitimate hydration scenarios.
-    return NextResponse.next()
+  // Unauthenticated user trying to reach a protected path → /login.
+  if (!user && !isPublicPath(pathname)) {
+    const redirectUrl = request.nextUrl.clone()
+    redirectUrl.pathname = '/login'
+    redirectUrl.searchParams.set('next', pathname)
+    return NextResponse.redirect(redirectUrl)
   }
 
-  return NextResponse.next()
+  // Authenticated user landing on /login or /signup → /dashboard.
+  // Prevents the bounce-back-and-flicker UX where a signed-in user
+  // sees the auth page briefly before client-side code redirects.
+  if (user && LOGGED_OUT_ONLY.has(pathname)) {
+    const redirectUrl = request.nextUrl.clone()
+    redirectUrl.pathname = '/dashboard'
+    redirectUrl.search = ''
+    return NextResponse.redirect(redirectUrl)
+  }
+
+  return response
 }
 
 export const config = {
+  // Run middleware on everything except static assets. The function
+  // itself does the protected-vs-public split.
   matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
 }

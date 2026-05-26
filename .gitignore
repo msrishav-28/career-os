@@ -7,14 +7,18 @@ __pycache__/
 env/
 venv/
 ENV/
-build/
 develop-eggs/
-dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+# NOTE: do NOT ignore plain `lib/` — it catches `frontend/lib/`. We
+# only need to ignore the Python virtualenv-style `lib/` and `lib64/`
+# directories, which live alongside `pyvenv.cfg`. The path-anchored
+# patterns below scope them to a venv directory only.
+**/venv/lib/
+**/venv/lib64/
+**/env/lib/
+**/env/lib64/
 parts/
 sdist/
 var/
@@ -32,6 +36,7 @@ out/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+tsconfig.tsbuildinfo
 
 # Environment
 .env

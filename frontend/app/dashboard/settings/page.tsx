@@ -5,7 +5,7 @@ import { HolographicCard } from '@/components/ui/HolographicCard'
 import { GlassInput } from '@/components/ui/Inputs'
 import { Button } from '@/components/ui/Button'
 import { StatusDot } from '@/components/ui/DesignSystem'
-import { useAuthStore } from '@/lib/auth'
+import { useAuth } from '@/components/AuthProvider'
 import { api } from '@/lib/api'
 import { Eye, Monitor, Volume2, User, KeyRound } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -19,11 +19,17 @@ const NAV_ITEMS = [
 ]
 
 export default function SettingsPage() {
-  const user = useAuthStore((s) => s.user)
+  const { user } = useAuth()
+  // Supabase user metadata (Google identity provides full_name; email
+  // signup stores whatever was passed at signUp time).
+  const displayName =
+    (user?.user_metadata?.full_name as string | undefined) ||
+    (user?.user_metadata?.name as string | undefined) ||
+    ''
   const [activeTab, setActiveTab] = useState('accessibility')
   const [reduceMotion, setReduceMotion] = useState(false)
   const [highContrast, setHighContrast] = useState(false)
-  const [name, setName] = useState(user?.name || '')
+  const [name, setName] = useState(displayName)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {

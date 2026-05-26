@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { Activity, Mail, Radar, Target, AlertTriangle, Settings, BarChart3, Users, LogOut, Zap } from 'lucide-react'
 import { useState, useCallback } from 'react'
-import { useAuthStore } from '@/lib/auth'
+import { useAuth } from '@/components/AuthProvider'
 import { useSystemStatus } from '@/lib/hooks'
 import { useProtectedRoute } from '@/lib/hooks'
 import { StatusDot, SystemAlert } from '@/components/ui/DesignSystem'
@@ -25,8 +25,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const { isLoading } = useProtectedRoute()
   const pathname = usePathname()
   const router = useRouter()
-  const logout = useAuthStore((s) => s.logout)
-  const user = useAuthStore((s) => s.user)
+  const { user, signOut } = useAuth()
   const systemStatus = useSystemStatus(30_000)
   const [showAlert, setShowAlert] = useState(false)
   const [alertMsg, setAlertMsg] = useState('')
@@ -48,9 +47,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   }, [isPaused])
 
-  const handleLogout = () => {
-    logout()
-    router.push('/login')
+  const handleLogout = async () => {
+    // signOut clears the Supabase cookies and force-navigates to /login
+    // (handled inside AuthProvider). Awaiting it ensures the cookie
+    // is gone before any race-y subsequent navigation.
+    await signOut()
   }
 
   if (isLoading) {
