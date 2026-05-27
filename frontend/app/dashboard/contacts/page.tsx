@@ -6,7 +6,9 @@ import { HolographicCard } from '@/components/ui/HolographicCard'
 import { GlassInput } from '@/components/ui/Inputs'
 import { Button } from '@/components/ui/Button'
 import { SkeletonCard, EmptyState, StatusDot } from '@/components/ui/DesignSystem'
+import { Modal } from '@/components/ui/Modal'
 import { api } from '@/lib/api'
+import type { Contact } from '@/lib/schemas'
 import { Users, Plus, X, ChevronRight } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { clsx } from 'clsx'
@@ -18,18 +20,6 @@ const PIPELINE_STAGES = [
   { key: 'interview', label: 'INTERVIEW', color: 'text-warning-amber', border: 'border-warning-amber/30' },
   { key: 'placed', label: 'PLACED', color: 'text-indigo-glow', border: 'border-indigo-500/30' },
 ]
-
-interface Contact {
-  id: string
-  name: string
-  title?: string
-  company?: string
-  email?: string
-  linkedin_url?: string
-  status: string
-  contact_type?: string
-  created_at?: string
-}
 
 export default function ContactsPage() {
   const [contacts, setContacts] = useState<Contact[]>([])
@@ -70,7 +60,11 @@ export default function ContactsPage() {
         email: newEmail,
         company: newCompany,
         title: newTitle,
-        contact_type: 'professional',
+        contact_type: 'career',
+        status: 'discovered',
+        tags: [],
+        quality_score: 5,
+        metadata: {},
       })
       toast.success('Contact added')
       setShowAdd(false)
@@ -105,7 +99,7 @@ export default function ContactsPage() {
       <div className="flex justify-between items-center border-b border-white/10 pb-4 mb-6">
         <div>
           <div className="font-mono text-sm text-indigo-glow uppercase tracking-wide">[CRM PIPELINE]</div>
-          <p className="text-white/40 text-xs mt-1 font-mono">{contacts.length} total contacts</p>
+          <p className="text-white/60 text-xs mt-1 font-mono">{contacts.length} total contacts</p>
         </div>
         <Button variant="ghost" className="text-xs" onClick={() => setShowAdd(true)}>
           <Plus size={16} /> ADD CONTACT
@@ -126,7 +120,7 @@ export default function ContactsPage() {
             <div className={`text-2xl font-unbounded ${stage.color}`}>
               {pipeline[stage.key] || 0}
             </div>
-            <div className="text-[10px] font-mono text-white/40 mt-1">{stage.label}</div>
+            <div className="text-[10px] font-mono text-white/60 mt-1">{stage.label}</div>
           </button>
         ))}
       </div>
@@ -158,10 +152,10 @@ export default function ContactsPage() {
                     <span className={`text-[10px] font-mono ${stage.color} uppercase`}>{stage.label}</span>
                   </div>
                   {contact.company && (
-                    <div className="text-xs text-white/40 font-mono mb-2">{contact.company}</div>
+                    <div className="text-xs text-white/60 font-mono mb-2">{contact.company}</div>
                   )}
                   {contact.email && (
-                    <div className="text-xs text-white/30 truncate">{contact.email}</div>
+                    <div className="text-xs text-white/60 truncate">{contact.email}</div>
                   )}
                 </HolographicCard>
               </motion.div>
@@ -170,40 +164,31 @@ export default function ContactsPage() {
         </div>
       )}
 
-      {/* Add Contact Modal */}
-      {showAdd && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[999] flex items-center justify-center p-4" onClick={() => setShowAdd(false)}>
-          <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} onClick={(e) => e.stopPropagation()}>
-            <HolographicCard className="max-w-md w-full p-8">
-              <div className="flex justify-between items-center mb-6">
-                <div className="font-mono text-sm text-indigo-glow uppercase">[ADD TARGET]</div>
-                <button onClick={() => setShowAdd(false)} className="text-white/50 hover:text-white"><X size={20} /></button>
-              </div>
-              <div className="space-y-4">
-                <div>
-                  <label className="text-xs font-mono text-white/50 mb-1 block">Name *</label>
-                  <GlassInput value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Jane Smith" />
-                </div>
-                <div>
-                  <label className="text-xs font-mono text-white/50 mb-1 block">Email</label>
-                  <GlassInput value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="jane@openai.com" type="email" />
-                </div>
-                <div>
-                  <label className="text-xs font-mono text-white/50 mb-1 block">Company</label>
-                  <GlassInput value={newCompany} onChange={(e) => setNewCompany(e.target.value)} placeholder="OpenAI" />
-                </div>
-                <div>
-                  <label className="text-xs font-mono text-white/50 mb-1 block">Title</label>
-                  <GlassInput value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="ML Engineer" />
-                </div>
-                <Button variant="primary" className="w-full mt-4" onClick={handleAddContact}>
-                  ADD TO PIPELINE
-                </Button>
-              </div>
-            </HolographicCard>
-          </motion.div>
+      {/* Add Contact Modal — now uses the Modal primitive
+          (focus trap, aria-modal, escape-to-close, backdrop close). */}
+      <Modal open={showAdd} onClose={() => setShowAdd(false)} title="Add target" description="Add a contact to your pipeline.">
+        <div className="space-y-4">
+          <div>
+            <label htmlFor="new-contact-name" className="text-xs font-mono text-white/60 mb-1 block">Name *</label>
+            <GlassInput id="new-contact-name" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Jane Smith" />
+          </div>
+          <div>
+            <label htmlFor="new-contact-email" className="text-xs font-mono text-white/60 mb-1 block">Email</label>
+            <GlassInput id="new-contact-email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="jane@openai.com" type="email" />
+          </div>
+          <div>
+            <label htmlFor="new-contact-company" className="text-xs font-mono text-white/60 mb-1 block">Company</label>
+            <GlassInput id="new-contact-company" value={newCompany} onChange={(e) => setNewCompany(e.target.value)} placeholder="OpenAI" />
+          </div>
+          <div>
+            <label htmlFor="new-contact-title" className="text-xs font-mono text-white/60 mb-1 block">Title</label>
+            <GlassInput id="new-contact-title" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="ML Engineer" />
+          </div>
+          <Button variant="primary" className="w-full mt-4" onClick={handleAddContact}>
+            ADD TO PIPELINE
+          </Button>
         </div>
-      )}
+      </Modal>
     </div>
   )
 }

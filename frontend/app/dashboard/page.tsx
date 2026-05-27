@@ -5,16 +5,12 @@ import { HolographicCard } from '@/components/ui/HolographicCard'
 import { TerminalInput } from '@/components/ui/Inputs'
 import { SkeletonCard, EmptyState, StatusDot } from '@/components/ui/DesignSystem'
 import { api } from '@/lib/api'
+import type { DashboardSummary } from '@/lib/schemas'
 import { motion } from 'framer-motion'
 import Link from 'next/link'
 
-interface DashboardData {
-  outreach: { messages_sent: number; response_rate: number; avg_personalization: number }
-  pipeline: { total_contacts: number; conversion_rate: number; by_status: Record<string, number> }
-  network: { health_score: number; total_contacts: number }
-  skill_gaps: { gaps_identified: number; top_gap: string | null }
-}
-
+// Insight items aren't fully schematized on the backend yet — keep
+// a permissive local shape until they are.
 interface InsightItem {
   id?: string
   type?: string
@@ -23,7 +19,7 @@ interface InsightItem {
 }
 
 export default function DashboardPage() {
-  const [data, setData] = useState<DashboardData | null>(null)
+  const [data, setData] = useState<DashboardSummary | null>(null)
   const [insights, setInsights] = useState<InsightItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -36,7 +32,12 @@ export default function DashboardPage() {
           api.analytics.insights(10),
         ])
         if (dashRes.status === 'fulfilled') setData(dashRes.value.data)
-        if (insightsRes.status === 'fulfilled') setInsights(insightsRes.value.data?.insights || [])
+        if (insightsRes.status === 'fulfilled') {
+          // /api/analytics/insights is a stub today; the items are
+          // typed as `unknown` so we coerce defensively.
+          const list = insightsRes.value.data?.insights ?? []
+          setInsights(list as InsightItem[])
+        }
       } catch {
         setError('Failed to load dashboard data')
       } finally {
@@ -88,7 +89,7 @@ export default function DashboardPage() {
                     transition={{ delay: i * 0.1 }}
                     className="flex gap-2"
                   >
-                    <span className="text-white/40 shrink-0">
+                    <span className="text-white/60 shrink-0">
                       [{new Date(insight.created_at || Date.now()).toLocaleTimeString()}]
                     </span>
                     <span className="text-info-blue shrink-0">{insight.type?.toUpperCase() || 'SYSTEM'}:</span>
@@ -98,18 +99,18 @@ export default function DashboardPage() {
               ) : (
                 <>
                   <div className="flex gap-2">
-                    <span className="text-white/40">[{new Date().toLocaleTimeString()}]</span>
+                    <span className="text-white/60">[{new Date().toLocaleTimeString()}]</span>
                     <span className="text-signal-green">SYSTEM:</span>
                     <span>All agents standing by. {totalContacts} contacts in pipeline.</span>
                   </div>
                   <div className="flex gap-2">
-                    <span className="text-white/40">[{new Date().toLocaleTimeString()}]</span>
+                    <span className="text-white/60">[{new Date().toLocaleTimeString()}]</span>
                     <span className="text-info-blue">METRICS:</span>
                     <span>{messagesSent} messages sent this period. Network health: {networkHealth}%</span>
                   </div>
                   {gapsIdentified > 0 && (
                     <div className="flex gap-2">
-                      <span className="text-white/40">[{new Date().toLocaleTimeString()}]</span>
+                      <span className="text-white/60">[{new Date().toLocaleTimeString()}]</span>
                       <span className="text-warning-amber">ADVISORY:</span>
                       <span>{gapsIdentified} skill gaps identified. Review recommended.</span>
                     </div>
@@ -209,7 +210,7 @@ export default function DashboardPage() {
             {/* Pipeline Summary */}
             {data?.pipeline?.by_status && (
               <div className="mt-4 pt-4 border-t border-white/10">
-                <div className="text-xs font-mono text-white/40 mb-3">PIPELINE BREAKDOWN</div>
+                <div className="text-xs font-mono text-white/60 mb-3">PIPELINE BREAKDOWN</div>
                 <div className="grid grid-cols-2 gap-2 text-xs font-mono">
                   {Object.entries(data.pipeline.by_status).map(([status, count]) => (
                     <div key={status} className="flex justify-between p-2 bg-white/5 rounded">

@@ -7,22 +7,10 @@ import { GlassInput } from '@/components/ui/Inputs'
 import { Button } from '@/components/ui/Button'
 import { SkeletonCard, EmptyState, AnalysisLoader } from '@/components/ui/DesignSystem'
 import { api } from '@/lib/api'
+import type { Opportunity } from '@/lib/schemas'
 import { Radar, Search, MapPin, Briefcase, ExternalLink } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { clsx } from 'clsx'
-
-interface Opportunity {
-  id: string
-  title?: string
-  company?: string
-  location?: string
-  match_score?: number
-  opportunity_type?: string
-  status?: string
-  url?: string
-  source?: string
-  created_at?: string
-}
 
 export default function OpportunitiesPage() {
   const [opportunities, setOpportunities] = useState<Opportunity[]>([])
@@ -89,7 +77,7 @@ export default function OpportunitiesPage() {
       {/* Header */}
       <div className="border-b border-white/10 pb-4 mb-6">
         <div className="font-mono text-sm text-indigo-glow uppercase tracking-wide mb-1">[RADAR DISCOVERY]</div>
-        <p className="text-white/40 text-xs font-mono">{opportunities.length} opportunities tracked</p>
+        <p className="text-white/60 text-xs font-mono">{opportunities.length} opportunities tracked</p>
       </div>
 
       {/* Discovery Controls */}
@@ -172,12 +160,20 @@ export default function OpportunitiesPage() {
                   )}
                 </div>
 
-                <div className="flex flex-wrap gap-3 text-xs text-white/40 font-mono mb-4">
-                  {opp.location && (
-                    <span className="flex items-center gap-1"><MapPin size={12} />{opp.location}</span>
+                <div className="flex flex-wrap gap-3 text-xs text-white/60 font-mono mb-4">
+                  {/* `location` historically lived in metadata, not as a
+                      first-class column. Render it from there when present. */}
+                  {typeof opp.metadata?.location === 'string' && (
+                    <span className="flex items-center gap-1">
+                      <MapPin size={12} />
+                      {opp.metadata.location}
+                    </span>
                   )}
                   {opp.opportunity_type && (
-                    <span className="flex items-center gap-1"><Briefcase size={12} />{opp.opportunity_type}</span>
+                    <span className="flex items-center gap-1">
+                      <Briefcase size={12} />
+                      {opp.opportunity_type}
+                    </span>
                   )}
                 </div>
 

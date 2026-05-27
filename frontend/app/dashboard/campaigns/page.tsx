@@ -6,28 +6,12 @@ import { HolographicCard } from '@/components/ui/HolographicCard'
 import { GlassInput } from '@/components/ui/Inputs'
 import { Button } from '@/components/ui/Button'
 import { SkeletonCard, EmptyState, StatusDot } from '@/components/ui/DesignSystem'
+import { Modal } from '@/components/ui/Modal'
 import { api } from '@/lib/api'
+import type { Campaign, CampaignMetrics } from '@/lib/schemas'
 import { Zap, Plus, X, BarChart3, Mail, Users } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { clsx } from 'clsx'
-
-interface Campaign {
-  id: string
-  name: string
-  campaign_type?: string
-  status?: string
-  target_persona?: string
-  created_at?: string
-}
-
-interface CampaignMetrics {
-  total_sent: number
-  total_opened: number
-  total_replied: number
-  open_rate: number
-  response_rate: number
-  avg_personalization_score: number
-}
 
 export default function CampaignsPage() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
@@ -63,6 +47,8 @@ export default function CampaignsPage() {
         name: newName,
         campaign_type: newType,
         target_persona: newPersona,
+        status: 'active',
+        metadata: {},
       })
       toast.success('Campaign created')
       setShowCreate(false)
@@ -111,7 +97,7 @@ export default function CampaignsPage() {
       <div className="flex justify-between items-center border-b border-white/10 pb-4 mb-6">
         <div>
           <div className="font-mono text-sm text-indigo-glow uppercase tracking-wide">[CAMPAIGN OPS]</div>
-          <p className="text-white/40 text-xs mt-1 font-mono">{campaigns.length} campaigns</p>
+          <p className="text-white/60 text-xs mt-1 font-mono">{campaigns.length} campaigns</p>
         </div>
         <Button variant="ghost" className="text-xs" onClick={() => setShowCreate(true)}>
           <Plus size={16} /> NEW CAMPAIGN
@@ -141,7 +127,7 @@ export default function CampaignsPage() {
                       'cursor-pointer transition-all',
                       selectedId === campaign.id && 'ring-1 ring-indigo-500 border-indigo-500/30',
                     )}
-                    onClick={() => loadMetrics(campaign.id)}
+                    onClick={() => campaign.id && loadMetrics(campaign.id)}
                   >
                     <div className="flex justify-between items-start">
                       <div>
@@ -149,7 +135,7 @@ export default function CampaignsPage() {
                           <StatusDot status={getStatusDot(campaign.status)} />
                           <h3 className="text-sm font-bold text-white">{campaign.name}</h3>
                         </div>
-                        <div className="flex gap-3 text-xs font-mono text-white/40">
+                        <div className="flex gap-3 text-xs font-mono text-white/60">
                           <span className="uppercase">{campaign.campaign_type || 'career'}</span>
                           {campaign.target_persona && <span>· {campaign.target_persona}</span>}
                         </div>
@@ -158,7 +144,7 @@ export default function CampaignsPage() {
                         'text-[10px] font-mono uppercase px-2 py-1 rounded border',
                         campaign.status === 'active' ? 'text-signal-green border-signal-green/30 bg-signal-green/10' :
                         campaign.status === 'paused' ? 'text-warning-amber border-warning-amber/30 bg-warning-amber/10' :
-                        'text-white/40 border-white/10 bg-white/5'
+                        'text-white/60 border-white/10 bg-white/5'
                       )} >
                         {campaign.status || 'draft'}
                       </span>
@@ -197,70 +183,82 @@ export default function CampaignsPage() {
 
                   <div className="pt-4 border-t border-white/10 space-y-2">
                     <div className="flex justify-between text-xs font-mono">
-                      <span className="text-white/40">Open Rate</span>
+                      <span className="text-white/60">Open Rate</span>
                       <span className="text-teal-400">{metrics.open_rate.toFixed(1)}%</span>
                     </div>
                     <div className="flex justify-between text-xs font-mono">
-                      <span className="text-white/40">Response Rate</span>
+                      <span className="text-white/60">Response Rate</span>
                       <span className="text-signal-green">{metrics.response_rate.toFixed(1)}%</span>
                     </div>
                     <div className="flex justify-between text-xs font-mono">
-                      <span className="text-white/40">Avg Personalization</span>
+                      <span className="text-white/60">Avg Personalization</span>
                       <span className="text-indigo-glow">{metrics.avg_personalization_score}/100</span>
                     </div>
                   </div>
                 </div>
               </HolographicCard>
             ) : (
-              <HolographicCard className="text-center text-white/30 text-sm font-mono py-8">
+              <HolographicCard className="text-center text-white/60 text-sm font-mono py-8">
                 No metrics available
               </HolographicCard>
             )
           ) : (
-            <HolographicCard className="text-center text-white/30 text-sm font-mono py-8">
+            <HolographicCard className="text-center text-white/60 text-sm font-mono py-8">
               Select a campaign to view metrics
             </HolographicCard>
           )}
         </div>
       </div>
 
-      {/* Create Campaign Modal */}
-      {showCreate && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[999] flex items-center justify-center p-4" onClick={() => setShowCreate(false)}>
-          <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} onClick={(e) => e.stopPropagation()}>
-            <HolographicCard className="max-w-md w-full p-8">
-              <div className="flex justify-between items-center mb-6">
-                <div className="font-mono text-sm text-indigo-glow uppercase">[NEW CAMPAIGN]</div>
-                <button onClick={() => setShowCreate(false)} className="text-white/50 hover:text-white"><X size={20} /></button>
-              </div>
-              <div className="space-y-4">
-                <div>
-                  <label className="text-xs font-mono text-white/50 mb-1 block">Campaign Name *</label>
-                  <GlassInput value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Senior ML Outreach" />
-                </div>
-                <div>
-                  <label className="text-xs font-mono text-white/50 mb-1 block">Type</label>
-                  <select
-                    value={newType}
-                    onChange={(e) => setNewType(e.target.value)}
-                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-indigo-glow"
-                  >
-                    <option value="career" className="bg-obsidian">Career</option>
-                    <option value="research" className="bg-obsidian">Research</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="text-xs font-mono text-white/50 mb-1 block">Target Persona</label>
-                  <GlassInput value={newPersona} onChange={(e) => setNewPersona(e.target.value)} placeholder="ML Engineers at FAANG" />
-                </div>
-                <Button variant="primary" className="w-full mt-4" onClick={handleCreate}>
-                  DEPLOY CAMPAIGN
-                </Button>
-              </div>
-            </HolographicCard>
-          </motion.div>
+      {/* Create Campaign Modal — focus trap + aria-modal via Modal primitive. */}
+      <Modal
+        open={showCreate}
+        onClose={() => setShowCreate(false)}
+        title="New campaign"
+        description="Group outreach by target persona."
+      >
+        <div className="space-y-4">
+          <div>
+            <label htmlFor="new-campaign-name" className="text-xs font-mono text-white/60 mb-1 block">
+              Campaign Name *
+            </label>
+            <GlassInput
+              id="new-campaign-name"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Senior ML Outreach"
+            />
+          </div>
+          <div>
+            <label htmlFor="new-campaign-type" className="text-xs font-mono text-white/60 mb-1 block">
+              Type
+            </label>
+            <select
+              id="new-campaign-type"
+              value={newType}
+              onChange={(e) => setNewType(e.target.value)}
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-indigo-glow"
+            >
+              <option value="career" className="bg-obsidian">Career</option>
+              <option value="research" className="bg-obsidian">Research</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="new-campaign-persona" className="text-xs font-mono text-white/60 mb-1 block">
+              Target Persona
+            </label>
+            <GlassInput
+              id="new-campaign-persona"
+              value={newPersona}
+              onChange={(e) => setNewPersona(e.target.value)}
+              placeholder="ML Engineers at FAANG"
+            />
+          </div>
+          <Button variant="primary" className="w-full mt-4" onClick={handleCreate}>
+            DEPLOY CAMPAIGN
+          </Button>
         </div>
-      )}
+      </Modal>
     </div>
   )
 }

@@ -83,7 +83,7 @@ export default function AnalyticsPage() {
       <div className="flex justify-between items-center border-b border-white/10 pb-4 mb-6">
         <div>
           <div className="font-mono text-sm text-indigo-glow uppercase tracking-wide">[INTELLIGENCE BRIEFING]</div>
-          <p className="text-white/40 text-xs mt-1 font-mono">Operational analytics · {period} day window</p>
+          <p className="text-white/60 text-xs mt-1 font-mono">Operational analytics · {period} day window</p>
         </div>
         <div className="flex gap-1 font-mono text-xs">
           {[7, 30, 90].map((d) => (
@@ -92,7 +92,7 @@ export default function AnalyticsPage() {
               onClick={() => setPeriod(d)}
               className={clsx(
                 'px-3 py-1 rounded transition-colors',
-                period === d ? 'bg-indigo-500/20 text-indigo-glow border border-indigo-500/30' : 'text-white/40 hover:text-white/60 hover:bg-white/5',
+                period === d ? 'bg-indigo-500/20 text-indigo-glow border border-indigo-500/30' : 'text-white/60 hover:text-white/60 hover:bg-white/5',
               )}
             >
               {d}D
@@ -113,7 +113,7 @@ export default function AnalyticsPage() {
             <HolographicCard className="text-center">
               <metric.icon size={20} className={`${metric.color} mx-auto mb-3 opacity-60`} />
               <div className={`text-2xl font-unbounded ${metric.color}`}>{metric.value}</div>
-              <div className="text-[10px] font-mono text-white/40 mt-2 uppercase">{metric.label}</div>
+              <div className="text-[10px] font-mono text-white/60 mt-2 uppercase">{metric.label}</div>
             </HolographicCard>
           </motion.div>
         ))}
@@ -164,7 +164,7 @@ export default function AnalyticsPage() {
             </div>
             <div className="pt-4 border-t border-white/10">
               <div className="flex justify-between text-xs font-mono">
-                <span className="text-white/40">Avg Personalization</span>
+                <span className="text-white/60">Avg Personalization</span>
                 <span className="text-indigo-glow">{outreach?.avg_personalization_score?.toFixed(0) ?? 0}/100</span>
               </div>
             </div>
@@ -203,14 +203,14 @@ export default function AnalyticsPage() {
               {pipeline.conversion_rates && (
                 <div className="pt-4 border-t border-white/10 text-xs font-mono">
                   <div className="flex justify-between">
-                    <span className="text-white/40">Contact → Response</span>
+                    <span className="text-white/60">Contact → Response</span>
                     <span className="text-signal-green">{((pipeline.conversion_rates.contact_to_response ?? 0) * 100).toFixed(1)}%</span>
                   </div>
                 </div>
               )}
             </div>
           ) : (
-            <div className="text-white/30 text-sm font-mono text-center py-8">No pipeline data yet</div>
+            <div className="text-white/60 text-sm font-mono text-center py-8">No pipeline data yet</div>
           )}
         </HolographicCard>
 
@@ -241,11 +241,11 @@ export default function AnalyticsPage() {
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
                 <span className="text-2xl font-unbounded text-white">{network?.network_health_score ?? 0}</span>
-                <span className="text-[10px] font-mono text-white/40">HEALTH</span>
+                <span className="text-[10px] font-mono text-white/60">HEALTH</span>
               </div>
             </div>
           </div>
-          <div className="text-center text-xs font-mono text-white/40">
+          <div className="text-center text-xs font-mono text-white/60">
             {network?.total_contacts ?? 0} contacts in network
           </div>
         </HolographicCard>
@@ -258,7 +258,7 @@ export default function AnalyticsPage() {
           </div>
           {skillGaps && skillGaps.top_gaps.length > 0 ? (
             <div className="space-y-3">
-              <div className="text-xs font-mono text-white/40 mb-2">
+              <div className="text-xs font-mono text-white/60 mb-2">
                 {skillGaps.skill_gaps_identified} gaps identified
               </div>
               {skillGaps.top_gaps.map((gap, i) => (
@@ -271,14 +271,14 @@ export default function AnalyticsPage() {
                 >
                   <div className={`w-2 h-2 rounded-full ${i === 0 ? 'bg-alert-red' : i === 1 ? 'bg-warning-amber' : 'bg-info-blue'}`} />
                   <span className="text-sm text-white/80 capitalize">{gap}</span>
-                  <span className="text-[10px] font-mono text-white/30 ml-auto">
+                  <span className="text-[10px] font-mono text-white/60 ml-auto">
                     {i === 0 ? 'HIGH' : i === 1 ? 'MED' : 'LOW'}
                   </span>
                 </motion.div>
               ))}
             </div>
           ) : (
-            <div className="text-white/30 text-sm font-mono text-center py-8">
+            <div className="text-white/60 text-sm font-mono text-center py-8">
               No skill gaps detected — excellent alignment
             </div>
           )}

@@ -34,8 +34,13 @@ export default function CalibrationChamber() {
   const [blockedCompanies, setBlockedCompanies] = useState<string[]>([])
   const [blockInput, setBlockInput] = useState('')
 
-  // Step 3 state
-  const [simulation, setSimulation] = useState<{ estimated_matches: number; confidence: string; sample_contacts: Array<Record<string, string>> } | null>(null)
+  // Step 3 state. The backend currently returns `unknown[]` for
+  // sample_contacts (it's a free-form preview); coerce defensively.
+  const [simulation, setSimulation] = useState<{
+    estimated_matches: number
+    confidence: string
+    sample_contacts: Array<Record<string, string>>
+  } | null>(null)
   const [simLoading, setSimLoading] = useState(false)
 
   // ── Upload handler ──
@@ -56,7 +61,7 @@ export default function CalibrationChamber() {
         const status = statusRes.data.status
 
         if (status === 'complete') {
-          setExtractedData(statusRes.data.extracted_data)
+          setExtractedData(statusRes.data.extracted_data as ExtractedData | null)
           setUploadState('done')
           setTimeout(() => setStep(2), 1500)
         } else if (status === 'failed') {
@@ -99,7 +104,12 @@ export default function CalibrationChamber() {
     setSimLoading(true)
     try {
       const { data: res } = await api.onboarding.simulate()
-      setSimulation(res.data)
+      // sample_contacts is `unknown[]` from the schema — coerce.
+      setSimulation({
+        estimated_matches: res.data.estimated_matches,
+        confidence: res.data.confidence,
+        sample_contacts: (res.data.sample_contacts ?? []) as Array<Record<string, string>>,
+      })
     } catch {
       toast.error('Simulation failed')
     } finally {
@@ -157,7 +167,7 @@ export default function CalibrationChamber() {
                       <UploadCloud size={32} className="text-indigo-400" />
                     </div>
                     <div className="font-mono text-sm text-indigo-300">[ DROP RESUME TO DECODE ]</div>
-                    <div className="text-xs text-white/30">PDF, DOCX, or TXT — max 10MB</div>
+                    <div className="text-xs text-white/60">PDF, DOCX, or TXT — max 10MB</div>
                   </div>
                 )}
 
@@ -209,7 +219,7 @@ export default function CalibrationChamber() {
               </HolographicCard>
 
               {/* Skip option */}
-              <button onClick={() => setStep(2)} className="mt-8 text-white/30 text-xs font-mono hover:text-white/50 transition-colors">
+              <button onClick={() => setStep(2)} className="mt-8 text-white/60 text-xs font-mono hover:text-white/50 transition-colors">
                 [ SKIP — CONFIGURE MANUALLY ]
               </button>
             </motion.div>
@@ -302,11 +312,11 @@ export default function CalibrationChamber() {
                   <HolographicCard className="text-left mb-8">
                     <div className="grid grid-cols-2 gap-6 mb-6">
                       <div>
-                        <div className="text-xs font-mono text-white/40 mb-1">ESTIMATED MATCHES</div>
+                        <div className="text-xs font-mono text-white/60 mb-1">ESTIMATED MATCHES</div>
                         <div className="text-4xl font-unbounded text-indigo-glow">{simulation.estimated_matches}</div>
                       </div>
                       <div>
-                        <div className="text-xs font-mono text-white/40 mb-1">CONFIDENCE</div>
+                        <div className="text-xs font-mono text-white/60 mb-1">CONFIDENCE</div>
                         <div className={`text-2xl font-mono uppercase ${simulation.confidence === 'high' ? 'text-signal-green' : 'text-warning-amber'}`}>
                           {simulation.confidence}
                         </div>
@@ -314,7 +324,7 @@ export default function CalibrationChamber() {
                     </div>
                     {simulation.sample_contacts?.length > 0 && (
                       <div>
-                        <div className="text-xs font-mono text-white/40 mb-3">SAMPLE TARGETS</div>
+                        <div className="text-xs font-mono text-white/60 mb-3">SAMPLE TARGETS</div>
                         <div className="space-y-2">
                           {simulation.sample_contacts.map((c, i) => (
                             <div key={i} className="flex justify-between items-center p-2 bg-white/5 rounded text-sm">
@@ -340,7 +350,7 @@ export default function CalibrationChamber() {
 
               {!simulation && (
                 <div className="mt-8">
-                  <Link href="/dashboard" className="text-white/30 text-xs font-mono hover:text-white/50 transition-colors">
+                  <Link href="/dashboard" className="text-white/60 text-xs font-mono hover:text-white/50 transition-colors">
                     [ SKIP — GO DIRECTLY TO COMMAND CENTER ]
                   </Link>
                 </div>

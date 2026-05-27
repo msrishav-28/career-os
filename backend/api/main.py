@@ -190,13 +190,12 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 # Routers
 # ---------------------------------------------------------------------------
 from api.routes import contacts, campaigns, messages, opportunities, profile, analytics, tasks  # noqa: E402
-from api.routes import system, onboarding, webhooks, feature_flags, admin  # noqa: E402
-from auth.routes import router as auth_router  # noqa: E402
+from api.routes import system, onboarding, webhooks, feature_flags, admin, account  # noqa: E402
 
-# The legacy custom-JWT /auth router is kept mounted during the Supabase
-# Auth transition. It will be removed once the frontend has fully cut
-# over to Supabase sessions.
-app.include_router(auth_router, prefix="/auth", tags=["auth"])
+# /auth/* endpoints used to mount a custom-JWT login/register router.
+# That code is gone — Supabase Auth owns identity now and the frontend
+# talks to ``supabase.auth.signInWith*`` directly. Calls to the old
+# paths return 404, which is the correct signal.
 app.include_router(profile.router, prefix="/api/profile", tags=["profile"])
 app.include_router(contacts.router, prefix="/api/contacts", tags=["contacts"])
 app.include_router(campaigns.router, prefix="/api/campaigns", tags=["campaigns"])
@@ -208,6 +207,7 @@ app.include_router(system.router, prefix="/api/system", tags=["system"])
 app.include_router(onboarding.router, prefix="/api/onboarding", tags=["onboarding"])
 app.include_router(webhooks.router, prefix="/api/webhooks", tags=["webhooks"])
 app.include_router(feature_flags.router, prefix="/api/feature-flags", tags=["feature-flags"])
+app.include_router(account.router, prefix="/api/account", tags=["account"])
 app.include_router(admin.router, prefix="/admin", tags=["admin"])
 
 

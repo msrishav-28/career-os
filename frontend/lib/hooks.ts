@@ -77,43 +77,17 @@ export function useProtectedRoute() {
 }
 
 // ---------------------------------------------------------------------------
-// useSystemStatus — polls GET /api/system/status every interval
+// useSystemStatus — thin wrapper over the SWR-backed hook in lib/swr.ts
+//
+// Phase-3: the previous setInterval-based implementation duplicated
+// SWR's job. It's now a one-liner that delegates so existing callers
+// don't have to change their imports.
 // ---------------------------------------------------------------------------
-export interface SystemStatus {
-  status: string
-  pending_messages: number
-  messages_sent_today: number
-  daily_limit: number
-  health: {
-    database: string
-    queue: string
-    ai_service: string
-  }
-}
+export type { SystemStatus } from '@/lib/schemas'
+
+import { useSystemStatus as useSWRSystemStatus } from '@/lib/swr'
 
 export function useSystemStatus(intervalMs = 30_000) {
-  const [status, setStatus] = useState<SystemStatus | null>(null)
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  const { user } = useAuth()
-  const isAuthenticated = !!user
-
-  const fetch = useCallback(async () => {
-    if (!isAuthenticated) return
-    try {
-      const { data } = await api.system.status()
-      setStatus(data.data)
-    } catch {
-      // Silently fail — status bar degrades gracefully
-    }
-  }, [isAuthenticated])
-
-  useEffect(() => {
-    fetch()
-    timerRef.current = setInterval(fetch, intervalMs)
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current)
-    }
-  }, [fetch, intervalMs])
-
-  return status
+  const { data } = useSWRSystemStatus(intervalMs)
+  return data ?? null
 }

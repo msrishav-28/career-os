@@ -78,14 +78,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               {isPaused ? 'System Paused' : 'System Active'}
             </span>
             {systemStatus && (
-              <span className="font-mono text-[10px] text-white/30 hidden sm:inline">
+              <span className="font-mono text-[10px] text-white/60 hidden sm:inline">
                 // {systemStatus.pending_messages} pending · {systemStatus.messages_sent_today}/{systemStatus.daily_limit} sent today
               </span>
             )}
           </div>
           <div className="flex items-center gap-4">
             {systemStatus?.health && (
-              <div className="hidden md:flex items-center gap-3 font-mono text-[10px] text-white/40">
+              <div className="hidden md:flex items-center gap-3 font-mono text-[10px] text-white/60">
                 <span className="flex items-center gap-1">
                   <StatusDot status={systemStatus.health.database === 'healthy' ? 'healthy' : 'error'} />
                   DB
@@ -104,7 +104,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               {new Date().toLocaleDateString()}
             </span>
             {user && (
-              <span className="font-mono text-[10px] text-white/30 hidden lg:inline">
+              <span className="font-mono text-[10px] text-white/60 hidden lg:inline">
                 {user.email}
               </span>
             )}
@@ -131,7 +131,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   'p-3 transition-colors rounded-lg relative group',
                   isActive
                     ? 'text-indigo-glow bg-indigo-glow/10'
-                    : 'text-white/40 hover:text-indigo-glow hover:bg-white/5'
+                    : 'text-white/60 hover:text-indigo-glow hover:bg-white/5'
                 )}
               >
                 <Icon size={20} />
@@ -146,7 +146,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <div className="mt-auto flex flex-col gap-2 items-center">
             <Link href="/dashboard/settings" aria-label="Settings" className={clsx(
               'p-3 transition-colors rounded-lg',
-              pathname === '/dashboard/settings' ? 'text-indigo-glow' : 'text-white/40 hover:text-indigo-glow'
+              pathname === '/dashboard/settings' ? 'text-indigo-glow' : 'text-white/60 hover:text-indigo-glow'
             )}>
               <Settings size={20} />
             </Link>
@@ -154,7 +154,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <button
               onClick={handleLogout}
               aria-label="Sign out"
-              className="p-3 text-white/40 hover:text-white transition-colors rounded-lg"
+              className="p-3 text-white/60 hover:text-white transition-colors rounded-lg"
             >
               <LogOut size={20} />
             </button>

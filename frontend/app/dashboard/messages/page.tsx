@@ -5,33 +5,21 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { HolographicCard } from '@/components/ui/HolographicCard'
 import { Button } from '@/components/ui/Button'
 import { SkeletonCard, EmptyState } from '@/components/ui/DesignSystem'
+import { Modal } from '@/components/ui/Modal'
 import { api } from '@/lib/api'
+import type { MessageDraft } from '@/lib/schemas'
 import { Check, X, Edit2, HelpCircle, RotateCcw, CheckCheck } from 'lucide-react'
 import toast from 'react-hot-toast'
 
-interface PendingDraft {
-  id: string
-  contact?: {
-    id?: string
-    name?: string
-    title?: string
-    company?: string
-    linkedin_url?: string
-  }
-  message?: {
-    subject?: string
-    body?: string
-    preview?: string
-  }
-  // Flat fields (alternative shape from backend)
+// Local extension allowing the alternative flat-key shape some backend
+// endpoints used historically. New endpoints follow the nested
+// MessageDraft contract from schemas.ts.
+type PendingDraft = MessageDraft & {
   contact_name?: string
   contact_title?: string
   contact_company?: string
   subject?: string
   body?: string
-  quality_score?: number
-  personalization_score?: number
-  generated_at?: string
 }
 
 export default function MessageApproval() {
@@ -236,7 +224,7 @@ export default function MessageApproval() {
                           {contactTitle}{contactCompany ? ` @ ${contactCompany}` : ''}
                         </p>
                         {messageSubject && (
-                          <p className="text-xs text-white/40 font-mono mt-1">RE: {messageSubject}</p>
+                          <p className="text-xs text-white/60 font-mono mt-1">RE: {messageSubject}</p>
                         )}
                       </div>
                       <div className={`px-2 py-1 rounded font-mono text-xs border ${badge.color}`}>
@@ -292,7 +280,7 @@ export default function MessageApproval() {
 
                         <Button
                           variant="ghost"
-                          className="px-2 py-2 text-xs text-white/40"
+                          className="px-2 py-2 text-xs text-white/60"
                           aria-label={`Regenerate message for ${contactName}`}
                           onClick={() => handleRegenerate(msg.id)}
                         >
@@ -325,16 +313,16 @@ export default function MessageApproval() {
         {messages[0] ? (
           <HolographicCard className="text-sm">
             <div className="mb-4">
-              <div className="text-xs font-mono text-white/40 mb-1">CONTACT</div>
+              <div className="text-xs font-mono text-white/60 mb-1">CONTACT</div>
               <div className="text-white">{messages[0].contact?.name || messages[0].contact_name}</div>
               <div className="text-xs text-white/50">{messages[0].contact?.title || messages[0].contact_title}</div>
             </div>
             <div className="mb-4">
-              <div className="text-xs font-mono text-white/40 mb-1">COMPANY</div>
+              <div className="text-xs font-mono text-white/60 mb-1">COMPANY</div>
               <div className="text-white">{messages[0].contact?.company || messages[0].contact_company || '—'}</div>
             </div>
             <div>
-              <div className="text-xs font-mono text-white/40 mb-1">KEYBOARD SHORTCUTS</div>
+              <div className="text-xs font-mono text-white/60 mb-1">KEYBOARD SHORTCUTS</div>
               <div className="space-y-1 text-xs text-white/50">
                 <div><kbd className="bg-white/10 px-1 rounded">A</kbd> Approve · <kbd className="bg-white/10 px-1 rounded">R</kbd> Reject</div>
                 <div><kbd className="bg-white/10 px-1 rounded">E</kbd> Edit · <kbd className="bg-white/10 px-1 rounded">?</kbd> Help</div>
@@ -342,48 +330,39 @@ export default function MessageApproval() {
             </div>
           </HolographicCard>
         ) : (
-          <HolographicCard className="text-sm text-white/40 text-center py-8 font-mono">
+          <HolographicCard className="text-sm text-white/60 text-center py-8 font-mono">
             No message selected
           </HolographicCard>
         )}
       </div>
 
-      {/* Help Modal */}
-      {showHelp && (
-        <div
-          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[999] flex items-center justify-center p-4"
-          role="dialog"
-          aria-labelledby="modal-title"
-        >
-          <HolographicCard className="max-w-md w-full">
-            <div className="flex justify-between items-center mb-6">
-              <h2 id="modal-title" className="text-xl font-bold">Keyboard Shortcuts</h2>
-              <button aria-label="Close shortcuts" onClick={() => setShowHelp(false)} className="text-white/50 hover:text-white">
-                <X size={20} />
-              </button>
+      {/* Keyboard-shortcuts modal — accessible Modal primitive
+          handles focus trap, aria-modal, escape, restore-focus. */}
+      <Modal
+        open={showHelp}
+        onClose={() => setShowHelp(false)}
+        title="Keyboard shortcuts"
+      >
+        <div className="space-y-4 font-mono text-sm">
+          {[
+            ['Approve', 'A'],
+            ['Reject', 'R'],
+            ['Edit', 'E'],
+            ['Show Help', '?'],
+            ['Close', 'Esc'],
+          ].map(([action, key]) => (
+            <div key={key} className="flex justify-between border-b border-white/10 pb-2">
+              <span>{action}</span>
+              <kbd className="bg-white/10 px-2 rounded">{key}</kbd>
             </div>
-            <div className="space-y-4 font-mono text-sm">
-              {[
-                ['Approve', 'A'],
-                ['Reject', 'R'],
-                ['Edit', 'E'],
-                ['Show Help', '?'],
-                ['Close', 'Esc'],
-              ].map(([action, key]) => (
-                <div key={key} className="flex justify-between border-b border-white/10 pb-2">
-                  <span>{action}</span>
-                  <kbd className="bg-white/10 px-2 rounded">{key}</kbd>
-                </div>
-              ))}
-            </div>
-            <div className="mt-6">
-              <Button autoFocus variant="primary" className="w-full" onClick={() => setShowHelp(false)}>
-                Close
-              </Button>
-            </div>
-          </HolographicCard>
+          ))}
         </div>
-      )}
+        <div className="mt-6">
+          <Button variant="primary" className="w-full" onClick={() => setShowHelp(false)}>
+            Close
+          </Button>
+        </div>
+      </Modal>
     </div>
   )
 }
