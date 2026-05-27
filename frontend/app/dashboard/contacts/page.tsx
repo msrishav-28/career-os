@@ -1,14 +1,13 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { motion } from 'framer-motion'
 import { HolographicCard } from '@/components/ui/HolographicCard'
 import { GlassInput } from '@/components/ui/Inputs'
 import { Button } from '@/components/ui/Button'
 import { SkeletonCard, EmptyState, StatusDot } from '@/components/ui/DesignSystem'
 import { Modal } from '@/components/ui/Modal'
-import { api } from '@/lib/api'
-import type { Contact } from '@/lib/schemas'
+import { useContacts, usePipelineSummary, useContactMutations } from '@/lib/swr'
 import { Users, Plus, X, ChevronRight } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { clsx } from 'clsx'
@@ -22,40 +21,23 @@ const PIPELINE_STAGES = [
 ]
 
 export default function ContactsPage() {
-  const [contacts, setContacts] = useState<Contact[]>([])
-  const [pipeline, setPipeline] = useState<Record<string, number>>({})
-  const [loading, setLoading] = useState(true)
+  // SWR (Phase 4): shared cache, automatic revalidation, optimistic updates.
+  const { data: contacts = [], isLoading: contactsLoading } = useContacts({ limit: 200 })
+  const { data: pipeline = {} } = usePipelineSummary()
+  const { createOptimistic } = useContactMutations()
+
   const [showAdd, setShowAdd] = useState(false)
   const [filter, setFilter] = useState<string | null>(null)
 
-  // Add contact form
   const [newName, setNewName] = useState('')
   const [newEmail, setNewEmail] = useState('')
   const [newCompany, setNewCompany] = useState('')
   const [newTitle, setNewTitle] = useState('')
 
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const [contactsRes, pipelineRes] = await Promise.allSettled([
-          api.contacts.list({ limit: 200 }),
-          api.contacts.pipeline(),
-        ])
-        if (contactsRes.status === 'fulfilled') setContacts(contactsRes.value.data?.contacts || [])
-        if (pipelineRes.status === 'fulfilled') setPipeline(pipelineRes.value.data || {})
-      } catch {
-        // degrade gracefully
-      } finally {
-        setLoading(false)
-      }
-    }
-    load()
-  }, [])
-
   const handleAddContact = async () => {
     if (!newName) return
     try {
-      await api.contacts.create({
+      await createOptimistic({
         name: newName,
         email: newEmail,
         company: newCompany,
@@ -72,9 +54,6 @@ export default function ContactsPage() {
       setNewEmail('')
       setNewCompany('')
       setNewTitle('')
-      // Refetch
-      const { data } = await api.contacts.list({ limit: 200 })
-      setContacts(data?.contacts || [])
     } catch {
       toast.error('Failed to add contact')
     }
@@ -82,7 +61,7 @@ export default function ContactsPage() {
 
   const filteredContacts = filter ? contacts.filter((c) => c.status === filter) : contacts
 
-  if (loading) {
+  if (contactsLoading) {
     return (
       <div className="h-full p-6 space-y-6">
         <SkeletonCard lines={2} />
@@ -118,7 +97,7 @@ export default function ContactsPage() {
             )}
           >
             <div className={`text-2xl font-unbounded ${stage.color}`}>
-              {pipeline[stage.key] || 0}
+              {(pipeline as Record<string, number>)[stage.key] || 0}
             </div>
             <div className="text-[10px] font-mono text-white/60 mt-1">{stage.label}</div>
           </button>

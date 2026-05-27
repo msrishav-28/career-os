@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { HolographicCard } from '@/components/ui/HolographicCard'
 import { Button } from '@/components/ui/Button'
@@ -8,6 +8,7 @@ import { SkeletonCard, EmptyState } from '@/components/ui/DesignSystem'
 import { Modal } from '@/components/ui/Modal'
 import { api } from '@/lib/api'
 import type { MessageDraft } from '@/lib/schemas'
+import { usePendingMessages, useMessageMutations } from '@/lib/swr'
 import { Check, X, Edit2, HelpCircle, RotateCcw, CheckCheck } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -23,38 +24,30 @@ type PendingDraft = MessageDraft & {
 }
 
 export default function MessageApproval() {
-  const [messages, setMessages] = useState<PendingDraft[]>([])
-  const [loading, setLoading] = useState(true)
-  const [total, setTotal] = useState(0)
+  // SWR (Phase 4): cache-shared with the dashboard counter widget, and
+  // approve/reject mutate the cache optimistically so the UI updates
+  // in the same frame as the click.
+  const { data: pending, isLoading: loading, mutate: refetchMessages } = usePendingMessages(5, 0)
+  const { approveOptimistic, rejectOptimistic } = useMessageMutations()
+  const messages = (pending?.drafts ?? []) as PendingDraft[]
+  const total = pending?.total ?? 0
+
   const [showHelp, setShowHelp] = useState(false)
   const [announcement, setAnnouncement] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editBody, setEditBody] = useState('')
 
-  // Fetch pending messages
-  const fetchMessages = useCallback(async () => {
-    try {
-      const { data } = await api.messages.pending(5, 0)
-      setMessages(data.data?.drafts || [])
-      setTotal(data.data?.total || 0)
-    } catch {
-      // Fallback — show empty state
-      setMessages([])
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    fetchMessages()
-  }, [fetchMessages])
-
   // Actions
   const handleApprove = async (id: string, edits?: { body?: string; subject?: string }) => {
     try {
-      await api.messages.approve(id, { schedule: 'immediate', edits })
-      setMessages((prev) => prev.filter((m) => m.id !== id))
-      setTotal((prev) => prev - 1)
+      if (edits) {
+        // Edited approve still uses the imperative API so the server
+        // sees the edits; we re-validate the cache after.
+        await api.messages.approve(id, { schedule: 'immediate', edits })
+        await refetchMessages()
+      } else {
+        await approveOptimistic(id)
+      }
       setAnnouncement('Message approved for sending')
       toast.success('Message approved')
       setEditingId(null)
@@ -65,9 +58,7 @@ export default function MessageApproval() {
 
   const handleReject = async (id: string) => {
     try {
-      await api.messages.reject(id, { reason: 'manual_rejection' })
-      setMessages((prev) => prev.filter((m) => m.id !== id))
-      setTotal((prev) => prev - 1)
+      await rejectOptimistic(id, 'manual_rejection')
       setAnnouncement('Message rejected')
       toast('Message rejected', { icon: '✕' })
     } catch {
@@ -78,11 +69,10 @@ export default function MessageApproval() {
   const handleRegenerate = async (id: string) => {
     try {
       await api.messages.regenerate(id)
-      setMessages((prev) => prev.filter((m) => m.id !== id))
       setAnnouncement('Regenerating message...')
       toast('Regenerating message...', { icon: '🔄' })
-      // Refetch after a delay to pick up the new draft
-      setTimeout(fetchMessages, 3000)
+      // Refetch after a delay so the new draft shows up.
+      setTimeout(() => refetchMessages(), 3000)
     } catch {
       toast.error('Failed to regenerate')
     }
@@ -93,8 +83,7 @@ export default function MessageApproval() {
     if (ids.length === 0) return
     try {
       await api.messages.bulkApprove(ids)
-      setMessages([])
-      setTotal(0)
+      await refetchMessages()
       toast.success(`${ids.length} messages approved`)
     } catch {
       toast.error('Bulk approve failed')
