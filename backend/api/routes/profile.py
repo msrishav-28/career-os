@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Depends
 from models import UserProfile, UserSettings
 from services import vector_service
-from db import users_repo
+from db import profiles_repo
 from db.session import get_db_session
 from sqlalchemy.ext.asyncio import AsyncSession
 import uuid
@@ -16,10 +16,12 @@ async def store_profile(
     session: AsyncSession = Depends(get_db_session),
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    """Store user profile in vector database."""
+    """Store user profile in the vector index and the profiles table."""
     vector_service.store_user_profile(current_user["id"], profile.dict())
-    await users_repo.update(
-        session, uuid.UUID(current_user["id"]), {"profile_data": profile.dict()}
+    await profiles_repo.upsert(
+        session,
+        uuid.UUID(current_user["id"]),
+        profile_data=profile.dict(),
     )
     return {"message": "Profile stored successfully", "user_id": current_user["id"]}
 
@@ -30,9 +32,7 @@ async def query_profile(
     n_results: int = 5,
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    """Query user profile memory."""
-    # Clamp n_results so unauthenticated calls (or accidental high values)
-    # can't blow up the vector store budget per request.
+    """Query the user's vector profile memory."""
     n_results = max(1, min(n_results, 50))
     results = vector_service.query_user_profile(current_user["id"], query, n_results)
     return {"results": results, "count": len(results)}
@@ -43,15 +43,28 @@ async def get_profile(
     session: AsyncSession = Depends(get_db_session),
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    """Get user profile."""
-    user = await users_repo.get_by_id(session, uuid.UUID(current_user["id"]))
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    # Defense-in-depth: scrub hashed_password before returning. RLS will
-    # do this once Supabase Auth is wired, but until then, never let the
-    # password hash cross the API boundary.
-    user.pop("hashed_password", None)
-    return user
+    """
+    Return the caller's profile row.
+
+    If the row doesn't exist yet (e.g. brand-new Supabase user that
+    hasn't completed onboarding), return an empty shell rather than
+    404 so the dashboard can render.
+    """
+    user_id = uuid.UUID(current_user["id"])
+    row = await profiles_repo.get(session, user_id)
+    if not row:
+        return {
+            "id": current_user["id"],
+            "email": current_user.get("email"),
+            "name": current_user.get("name"),
+            "profile_data": {},
+            "settings": {},
+        }
+    # Merge in identity-side fields from the Supabase JWT so the
+    # frontend doesn't need a second round-trip for email/name/avatar.
+    row.setdefault("email", current_user.get("email"))
+    row.setdefault("name", current_user.get("name") or row.get("display_name"))
+    return row
 
 
 @router.put("/settings")
@@ -61,7 +74,9 @@ async def update_settings(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Update user settings."""
-    await users_repo.update(
-        session, uuid.UUID(current_user["id"]), {"settings": settings.dict()}
+    await profiles_repo.upsert(
+        session,
+        uuid.UUID(current_user["id"]),
+        settings=settings.dict(),
     )
     return {"message": "Settings updated successfully"}

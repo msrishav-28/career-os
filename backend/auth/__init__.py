@@ -1,23 +1,15 @@
 """
 Authentication package.
 
-Exports the core dependencies used by all protected routes.
+Phase 3: the custom-JWT helpers (``create_access_token`` /
+``verify_token`` / ``hash_password`` etc.) are gone. Identity is
+issued by Supabase Auth and verified via ``auth/supabase.py``. The
+only public surface routes need is the ``get_current_user``
+dependency.
 """
-from auth.dependencies import get_current_user, CurrentUser
-from auth.jwt import (
-    create_access_token,
-    create_refresh_token,
-    verify_token,
-    hash_password,
-    verify_password,
-)
+from auth.dependencies import CurrentUser, get_current_user
 
 __all__ = [
-    "get_current_user",
     "CurrentUser",
-    "create_access_token",
-    "create_refresh_token",
-    "verify_token",
-    "hash_password",
-    "verify_password",
+    "get_current_user",
 ]

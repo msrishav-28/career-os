@@ -18,7 +18,7 @@ import json
 from datetime import datetime, timezone
 
 from db.session import get_db_session
-from db import users_repo, contacts_repo
+from db import profiles_repo, contacts_repo
 from auth import get_current_user, CurrentUser
 from services.redis_service import redis_service
 
@@ -166,17 +166,15 @@ async def set_objectives(
     Per API_CONTRACTS.md §3: POST /onboarding/objectives
     Saves target roles, companies, locations, and exclusions.
     """
-    await users_repo.update(
+    await profiles_repo.upsert(
         session,
         uuid.UUID(current_user["id"]),
-        {
-            "settings": json.dumps({
-                "target_roles": objectives.target_roles,
-                "target_companies": objectives.target_companies,
-                "locations": objectives.locations,
-                "exclusions": objectives.exclusions or {},
-                "onboarding_completed_at": datetime.now(timezone.utc).isoformat(),
-            }),
+        settings={
+            "target_roles": objectives.target_roles,
+            "target_companies": objectives.target_companies,
+            "locations": objectives.locations,
+            "exclusions": objectives.exclusions or {},
+            "onboarding_completed_at": datetime.now(timezone.utc).isoformat(),
         },
     )
     return {"success": True, "data": {"objectives_saved": True}}
@@ -195,8 +193,8 @@ async def run_simulation(
     """
     uid = uuid.UUID(current_user["id"])
 
-    user = await users_repo.get_by_id(session, uid)
-    user_settings = user.get("settings") if user else {}
+    profile_row = await profiles_repo.get(session, uid)
+    user_settings = (profile_row or {}).get("settings") or {}
     if isinstance(user_settings, str):
         user_settings = json.loads(user_settings)
 

@@ -1,24 +1,17 @@
 """
-FastAPI authentication dependencies.
+FastAPI authentication dependencies — Supabase-only.
 
-Provides ``get_current_user`` — the core dependency used by every
-protected route.
+Phase-3 cleanup: the transitional legacy-JWT fallback branch is gone
+along with ``auth/jwt.py`` and ``auth/routes.py``. The single source
+of identity is the Supabase session — verified by
+``auth/supabase.py`` against ``SUPABASE_JWT_SECRET``.
 
-Token resolution order:
+Token resolution order (unchanged):
   1. ``Authorization: Bearer <jwt>`` header
   2. Supabase SSR session cookies (``sb-access-token``, or
      ``sb-<project-ref>-auth-token`` written by ``@supabase/ssr``)
-  3. Legacy ``next-auth.session-token`` cookie (transitional)
 
-Verification order:
-  1. If ``SUPABASE_JWT_SECRET`` is configured, try Supabase verification.
-  2. Otherwise (or on Supabase failure with a non-Supabase-shaped token)
-     fall back to the legacy custom-JWT verifier.
-
-The transitional fallback exists so the backend keeps accepting the
-legacy ``/auth/login`` tokens while the frontend cuts over to Supabase
-Auth. Once the migration is complete the legacy branch will be
-removed alongside ``auth/jwt.py`` and ``auth/routes.py``.
+Anything that doesn't verify as a Supabase JWT is rejected with 401.
 """
 from __future__ import annotations
 
@@ -34,7 +27,6 @@ from auth.supabase import (
     is_configured as supabase_is_configured,
     verify_supabase_token,
 )
-from auth.jwt import verify_token as verify_legacy_token
 
 
 # Type alias used across all routes
@@ -60,7 +52,6 @@ def _extract_token(
 
     # @supabase/ssr also writes a JSON-encoded cookie keyed by project ref.
     # Format: 'sb-<ref>-auth-token' = JSON.stringify([access_token, refresh_token, ...])
-    # We scan for any cookie starting with sb- and ending in -auth-token.
     for name, raw_value in request.cookies.items():
         if name.startswith("sb-") and name.endswith("-auth-token"):
             try:
@@ -70,59 +61,9 @@ def _extract_token(
                 if isinstance(parsed, dict) and parsed.get("access_token"):
                     return parsed["access_token"]
             except (ValueError, TypeError):
-                # Fall through — the cookie shape may evolve; we just
-                # don't try harder than this.
                 pass
 
-    # Legacy NextAuth cookies (transitional)
-    return request.cookies.get("next-auth.session-token") or request.cookies.get(
-        "__Secure-next-auth.session-token"
-    )
-
-
-def _verify_token_any(token: str) -> Dict[str, Any]:
-    """
-    Try Supabase verification first (if configured), then fall back to
-    the legacy custom-JWT verifier.
-
-    Raises a 401 if both fail.
-    """
-    # Path A: Supabase Auth (production path after migration completes)
-    if supabase_is_configured():
-        try:
-            payload = verify_supabase_token(token)
-            return extract_user_claims(payload)
-        except SupabaseAuthError:
-            # Fall through to legacy verification — useful during the
-            # transition period when a single token might be either kind.
-            # Once the legacy verifier is removed, this becomes a 401.
-            pass
-
-    # Path B: Legacy custom JWT
-    legacy_payload = verify_legacy_token(token)
-    if legacy_payload is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    user_id = legacy_payload.get("sub")
-    if not user_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token payload missing user identifier",
-        )
-
-    return {
-        "id": user_id,
-        "email": legacy_payload.get("email", ""),
-        "name": "",
-        "avatar_url": None,
-        "provider": "legacy",
-        "role": "authenticated",
-        "token_payload": legacy_payload,
-    }
+    return None
 
 
 async def get_current_user(
@@ -137,8 +78,20 @@ async def get_current_user(
     Postgres session for RLS enforcement.
 
     Raises:
-        HTTPException 401 if no valid token found.
+        HTTPException 401 if no valid token found, the token doesn't
+        verify against the Supabase JWT secret, or Supabase auth isn't
+        configured at all (treated as a misconfiguration that should
+        block the request, not silently allow it).
     """
+    if not supabase_is_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Authentication is not configured: SUPABASE_JWT_SECRET is unset. "
+                "Configure Supabase Auth before serving requests."
+            ),
+        )
+
     token = _extract_token(request, credentials)
     if not token:
         raise HTTPException(
@@ -147,8 +100,17 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    user = _verify_token_any(token)
-    # Cache the user id on request.state so other dependencies (DB
-    # session, audit logging) can use it without re-parsing the JWT.
+    try:
+        payload = verify_supabase_token(token)
+    except SupabaseAuthError as e:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(e),
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    user = extract_user_claims(payload)
+    # Cache the user id on request.state so DB session + audit logging
+    # can use it without re-parsing the JWT.
     request.state.user_id = user["id"]
     return user
