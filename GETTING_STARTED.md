@@ -1,115 +1,133 @@
-# Getting Started
+# Getting started
 
-![Python](https://img.shields.io/badge/Python-3.11%2B-blue?style=for-the-badge&logo=python&logoColor=white)
-![Node.js](https://img.shields.io/badge/Node.js-18%2B-green?style=for-the-badge&logo=node.js&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-Enabled-blue?style=for-the-badge&logo=docker&logoColor=white)
-
-This guide details the steps to set up CareerOS locally for development and testing.
+End-to-end local-dev setup for CareerOS. You'll need ~10 minutes and
+free-tier accounts on Supabase, Anthropic, and OpenAI.
 
 ## Prerequisites
 
-Ensure the following tools are installed:
+| Tool | Why |
+| --- | --- |
+| Docker + Docker Compose | Everything except the LLM providers runs in containers. |
+| Node 20+ | Only if you want `npm run dev` outside Docker for hot reload. |
+| Python 3.11+ | Same — only needed for running `pytest` or `alembic` locally. |
+| A Supabase project | Auth, Postgres, Storage. Free tier. |
+| An Anthropic API key | Primary LLM provider (Claude Haiku + Sonnet). |
+| An OpenAI API key | Embeddings + fallback chat. |
 
-*   **Python 3.10+**: [python.org](https://python.org)
-*   **Node.js 18+**: [nodejs.org](https://nodejs.org)
-*   **Git**: [git-scm.com](https://git-scm.com)
-*   **Docker** (Optional, for containerized setup)
+## 1. Create the Supabase project
 
-## API Keys & Accounts
+1. Go to <https://supabase.com> → **New project**.
+2. **Authentication → Providers → Google**: enable Google OAuth. Add
+   these redirect URLs:
+   ```
+   http://localhost:3000/auth/callback
+   ```
+   (Add your production URL later when you deploy.)
+3. **Project Settings → API**: copy `Project URL`, `anon` key,
+   `service_role` key.
+4. **Project Settings → API → JWT Settings**: copy the JWT secret.
 
-1.  **OpenAI API Key**: Required for AI agents. Sign up at [platform.openai.com](https://platform.openai.com).
-2.  **Neon Account**: Required for the PostgreSQL database. Create a project at [neon.tech](https://neon.tech) and copy the connection string.
-3.  **Auth.js Provider**: Configure Email (SMTP) and/or GitHub OAuth for sign-in.
-
-## Installation Steps
-
-### 1. Database Setup
-
-CareerOS uses **Alembic migrations**.
-
-- Local: run Postgres via `docker-compose.yml`
-- Production: point `DATABASE_URL` to Neon
-
-Apply migrations:
-
-```bash
-cd backend
-alembic upgrade head
-```
-
-### 2. Backend Setup
+## 2. Clone and configure
 
 ```bash
-# Clone the repository
 git clone https://github.com/msrishav-28/career-os.git
-cd career-os/backend
+cd career-os
 
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Configure Environment
-cp .env.example .env
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env.local
 ```
 
-Edit the `.env` file with your credentials:
-```env
+Fill in `backend/.env`:
+
+```dotenv
+# Supabase (from step 1)
+SUPABASE_URL=https://<your-ref>.supabase.co
+SUPABASE_ANON_KEY=eyJhbGciOiJ...
+SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOiJ...
+SUPABASE_JWT_SECRET=<the JWT secret>
+
+# Postgres — for local dev use the bundled compose Postgres.
+# When you switch to the real Supabase Postgres, use the pooled URL from
+# the Supabase project (postgres + asyncpg dialect).
+DATABASE_URL=postgresql+asyncpg://postgres:postgres@postgres:5432/careeros
+
+# Redis — bundled Redis in compose; use Upstash URL in prod.
+REDIS_URL=redis://redis:6379/0
+
+# LLM
+ANTHROPIC_API_KEY=sk-ant-...
 OPENAI_API_KEY=sk-...
-DATABASE_URL=postgresql://...
-SECRET_KEY=...
+
+# Required in production; harmless in dev
+SECRET_KEY=<generate with: python -c 'import secrets; print(secrets.token_urlsafe(48))'>
+ENVIRONMENT=development
+ALLOWED_ORIGINS=http://localhost:3000
+ADMIN_EMAILS=you@example.com
 ```
 
-**Start the Backend:**
-```bash
-uvicorn api.main:app --reload --port 8000
-```
-The API will be available at `http://localhost:8000`.
+Fill in `frontend/.env.local`:
 
-### 3. Frontend Setup
-
-Open a new terminal window:
-
-```bash
-cd career-os/frontend
-
-# Install dependencies
-npm install
-
-# Configure Environment
-cp .env.local.example .env.local
-```
-
-Edit `.env.local`:
-```env
+```dotenv
 NEXT_PUBLIC_API_URL=http://localhost:8000
-DATABASE_URL=postgresql://...
-NEXTAUTH_URL=http://localhost:3000
-NEXTAUTH_SECRET=...
-GITHUB_ID=...
-GITHUB_SECRET=...
-EMAIL_SERVER=smtp://...
-EMAIL_FROM=...
+NEXT_PUBLIC_SUPABASE_URL=https://<your-ref>.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJ...
 ```
 
-**Start the Frontend:**
+## 3. Bring up the stack
+
 ```bash
-npm run dev
+docker-compose up --build
 ```
-The application will be available at `http://localhost:3000`.
 
-## Verification
+This brings up:
 
-To verify the setup is working:
+| Service | Port | Notes |
+| --- | --- | --- |
+| `postgres` | 5432 | `ankane/pgvector:v0.5.1` — pgvector + uuid-ossp preinstalled. |
+| `redis` | 6379 | Celery broker + rate-limit windows. |
+| `backend` | 8000 | FastAPI. Runs `alembic upgrade head` then `uvicorn` on boot. |
+| `celery-worker` | — | Discovery + outreach pipeline. |
+| `celery-beat` | — | Periodic schedule (every 6h discovery, hourly send window, etc.). |
+| `frontend` | 3000 | Next.js 14 in dev mode. |
 
-1.  **Frontend**: Open `http://localhost:3000`. The dashboard should load.
-2.  **API**: Open `http://localhost:8000/docs`. You should see the Swagger UI.
-3.  **Database**: Verify rows exist in Postgres after creating data in the app.
+Wait for the backend container to log `Application startup complete`,
+then open:
+
+- Frontend → <http://localhost:3000>
+- API docs → <http://localhost:8000/docs>
+- Health → <http://localhost:8000/health>
+
+## 4. Sign in
+
+Hit <http://localhost:3000> — the middleware redirects unauthenticated
+requests to `/login`. You can sign in via Google (recommended) or
+email/password. New email/password accounts get a confirmation email
+from Supabase; click the link to land on `/onboarding`.
+
+## 5. (Optional) Run things outside Docker
+
+You can run the backend and frontend on the host while keeping
+Postgres + Redis in compose:
+
+```bash
+docker-compose up postgres redis
+cd backend && alembic upgrade head && uvicorn api.main:app --reload --port 8000
+cd frontend && npm install && npm run dev
+```
 
 ## Troubleshooting
 
-*   **Connection Refused**: Ensure the backend is running on port 8000.
-*   **Database Error**: Verify `DATABASE_URL` is correct and IP access is allowed in Supabase settings.
-*   **OpenAI Error**: Check if your API key has available credits.
+| Symptom | Fix |
+| --- | --- |
+| `alembic upgrade head` errors on `CREATE EXTENSION vector` | Make sure the Postgres image is `ankane/pgvector` (not vanilla `postgres:16`). |
+| Login redirects loop | Check the `redirectTo` URL in Supabase → Auth → URL Configuration matches `http://localhost:3000/auth/callback`. |
+| Backend 503 from `/api/account/sessions` | `SUPABASE_SERVICE_ROLE_KEY` not set. |
+| 401 on every request | Frontend's `NEXT_PUBLIC_SUPABASE_*` values don't match the backend's `SUPABASE_JWT_SECRET`. They must come from the same Supabase project. |
+| Frontend can't reach backend | Check `NEXT_PUBLIC_API_URL` — for compose it should be `http://localhost:8000`; inside containers the frontend talks to `http://backend:8000`. |
+
+## What's next
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system shape, request flow, RLS model.
+- [docs/API.md](docs/API.md) — every route the backend exposes.
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — Fly.io + Vercel + Supabase + Upstash deploy guide.
+- [docs/VISUAL_DNA.md](docs/VISUAL_DNA.md) — design system reference for any UI work.

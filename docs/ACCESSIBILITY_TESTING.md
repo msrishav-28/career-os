@@ -1,421 +1,150 @@
-# CareerOS: Accessibility Testing & WCAG Compliance
+# Accessibility — testing + auditing
 
-**Version:** 1.0
-**Last Updated:** February 15, 2026
-**Owner:** Frontend & QA Team
+CareerOS targets **WCAG 2.1 Level AA** on every dashboard surface.
+This doc lists what we've built in, how to verify a new surface
+before merging, and the failure modes to watch for.
 
----
+## What's already wired in
 
-## Accessibility Philosophy
+Most of the load-bearing accessibility work is in the design system,
+so most new UI gets it for free if it uses the primitives in
+`frontend/components/ui/`.
 
-### Core Commitment
+### Color contrast
 
-CareerOS must be usable by everyone, regardless of:
-- Visual ability (blind, low vision, color blind)
-- Motor ability (cannot use mouse, tremors)
-- Cognitive ability (dyslexia, ADHD)
-- Auditory ability (deaf, hard of hearing)
+Every content text color on the dark background is at least
+`text-white/60` (~9.8:1, AA pass). Decorative dividers and the version
+footer are the only places below that. See
+[VISUAL_DNA.md §1.1](VISUAL_DNA.md#11-color-palette) for the full
+contrast table.
 
-### Why This Matters for $10K Product
+The body background is the obsidian color (`#050505`). Anything
+lighter (`onyx`, glass surfaces) needs the **same** text contrast
+because the user's eye adapts to the lightest surface in view.
 
-1. **Legal Requirement:** Enterprise clients need ADA/Section 508 compliance
-2. **Market Expansion:** 15% of global population has some disability
-3. **Better UX for All:** Accessible design improves everyone's experience
-4. **Professional Credibility:** Shows attention to detail
+### Focus management
 
----
+- Global rule in `app/globals.css`: `*:focus-visible { outline: 2px solid var(--indigo-glow); outline-offset: 4px }`.
+- The `<Modal>` primitive wraps `focus-trap-react`, sets initial focus on the X close button, restores focus to the trigger on close, and stops Tab from leaving the modal.
+- Every form input has a `<label htmlFor>` pairing — no placeholder-as-label.
+- Icon-only buttons (`<button aria-label="...">`) — required for nav rail, modal close, status toggles.
 
-## WCAG 2.1 Compliance Targets
+### Keyboard
 
-### Target Level: AA (Minimum for Enterprise)
+- Esc closes any open modal (registered at document level in `Modal.tsx`).
+- The messages page has documented shortcuts (`A` approve, `R` reject, `E` edit, `?` help) — the help modal is the template for any future shortcut surface.
+- All interactive elements reachable via Tab; no keyboard traps outside the modal trap.
+- Skip link at the top of `<body>`: `<a href="#main-content">Skip to main content</a>`.
 
-| Level | Requirement | CareerOS Target |
-|-------|-------------|------------------|
-| **A** | Basic accessibility | ✅ Must meet 100% |
-| **AA** | Recommended | ✅ Must meet 100% |
-| **AAA** | Enhanced | 🎯 Target 80%+ |
+### Motion
 
-### Key WCAG 2.1 AA Requirements
+- `@media (prefers-reduced-motion: reduce)` strips animations + transitions site-wide.
+- User-toggle override in Settings → Accessibility adds `.reduce-motion-override` to `<html>` for the same effect (good when the OS setting isn't honored, e.g. some embedded webviews).
+- `framer-motion` animations also honor reduced-motion when wrapped in `<motion>` (its built-in).
 
-**Perceivable:**
-- Text alternatives for non-text content
-- Captions for audio/video
-- Content presentable in different ways
-- Sufficient color contrast (4.5:1 for normal text)
+### High contrast
 
-**Operable:**
-- All functionality via keyboard
-- Enough time to read/use content
-- No seizure-causing content (no flashing >3x/sec)
-- Clear navigation and focus indicators
+User toggle adds `.high-contrast-mode` to `<html>`:
 
-**Understandable:**
-- Text is readable and understandable
-- Pages operate predictably
-- Help users avoid/correct mistakes
+- Holographic cards: background opacity 95%, no backdrop blur, border at 40% white.
+- Glass surfaces: opaque dark instead of translucent.
 
-**Robust:**
-- Compatible with assistive technologies
-- Valid HTML and ARIA usage
+### Screen-reader announcements
 
----
+Live-region pattern for transient status (used in `messages/page.tsx`):
 
-## Keyboard Navigation
-
-### Tab Order Requirements
-
-**All Interactive Elements Must Be Keyboard Accessible:**
-- Buttons, links, form inputs
-- Cards (if clickable)
-- Modal close buttons
-- Dropdown menus
-
-**Tab Order Must Be Logical:**
-```
-Landing Page:
-1. Skip to main content link
-2. Logo/home link
-3. Navigation menu items
-4. Main CTA button
-5. Footer links
-
-Dashboard:
-1. Emergency stop button
-2. Navigation rail items
-3. Main content (approval stack)
-4. Approve button
-5. Reject button
+```tsx
+<span className="sr-only" aria-live="polite">{announcement}</span>
 ```
 
-### Keyboard Shortcuts
-
-**Global:**
-- `Tab` - Next element
-- `Shift + Tab` - Previous element
-- `Enter/Space` - Activate button
-- `Esc` - Close modal
-- `?` - Show shortcuts help
-
-**Message Approval:**
-- `A` - Approve current message
-- `R` - Reject current message
-- `E` - Edit current message
-- `N` - Next message
-- `P` - Previous message
-
-### Focus Trap in Modals
-
-When modal opens, focus must be trapped inside until closed.
-
----
-
-## Screen Reader Support
-
-### Required Testing
-
-**Test With:**
-- **NVDA** (Windows, free)
-- **JAWS** (Windows, paid but most popular)
-- **VoiceOver** (macOS/iOS, built-in)
-- **TalkBack** (Android, built-in)
-
-**Critical Flows:**
-1. Login
-2. Resume upload and parsing
-3. Message approval workflow
-4. Emergency stop activation
-5. Settings update
-
-### Semantic Landmarks
-
-Use HTML5 semantic elements:
-
-```html
-<body>
-  <a href="#main-content" class="skip-link">Skip to main content</a>
-  
-  <header role="banner">
-    <nav role="navigation" aria-label="Main navigation">
-      <!-- Navigation -->
-    </nav>
-  </header>
-  
-  <main id="main-content" role="main">
-    <!-- Main content -->
-  </main>
-  
-  <footer role="contentinfo">
-    <!-- Footer -->
-  </footer>
-</body>
-```
-
-### Dynamic Content Announcements
-
-```html
-<!-- System status updates -->
-<div role="status" aria-live="polite" aria-atomic="true" class="sr-only">
-  {statusMessage}
-</div>
-
-<!-- Critical errors -->
-<div role="alert" aria-live="assertive" aria-atomic="true" class="sr-only">
-  {errorMessage}
-</div>
-```
-
-### Button Labels
-
-```html
-<!-- ❌ BAD: No context -->
-<button aria-label="Approve">✓</button>
-
-<!-- ✅ GOOD: Full context -->
-<button aria-label="Approve message from Jane Smith">
-  <CheckIcon aria-hidden="true" />
-  <span class="sr-only">Approve message from Jane Smith</span>
-</button>
-```
-
----
-
-## Color Contrast Requirements
-
-### WCAG AA Contrast Ratios
-
-**Normal Text (< 18px):**
-- Minimum: 4.5:1
-- Enhanced (AAA): 7:1
-
-**Large Text (≥ 18px):**
-- Minimum: 3:1
-- Enhanced (AAA): 4.5:1
-
-**UI Components:**
-- Minimum: 3:1
-
-### CareerOS Color Audit
-
-| Element | Foreground | Background | Ratio | Pass? |
-|---------|------------|------------|-------|-------|
-| Body text | #FFFFFF | #050505 | 20.6:1 | ✅ AAA |
-| Secondary | #A1A1AA | #050505 | 10.4:1 | ✅ AAA |
-| Indigo button | #FFFFFF | #6366F1 | 8.6:1 | ✅ AAA |
-| Success | #10B981 | #050505 | 8.2:1 | ✅ AAA |
-| Error | #DC2626 | #050505 | 5.9:1 | ✅ AA |
-
-### Color Blindness
-
-**Never Use Color Alone:**
-
-```html
-<!-- ❌ BAD: Only color -->
-<div style="color: green;">Message approved</div>
-
-<!-- ✅ GOOD: Icon + text + color -->
-<div class="text-signal-green flex items-center gap-2">
-  <CheckCircleIcon />
-  <span>Message approved</span>
-</div>
-```
-
-**Test With:**
-- Deuteranopia (red-green, most common)
-- Protanopia (red-green)
-- Tritanopia (blue-yellow)
-- Achromatopsia (total color blindness)
-
----
-
-## Focus Management
-
-### Visible Focus Indicators
-
-```css
-/* Global focus style */
-*:focus {
-  outline: 2px solid var(--indigo-glow);
-  outline-offset: 2px;
-}
-
-/* Custom for glass buttons */
-.btn-primary:focus {
-  outline: none;
-  box-shadow: 
-    0 0 0 3px rgba(99, 102, 241, 0.5),
-    0 0 20px rgba(99, 102, 241, 0.3);
-}
-```
-
-**Requirements:**
-- Minimum 2px thickness
-- High contrast (3:1 with adjacent)
-- Visible on all backgrounds
-- Consistent across site
-
-### Focus Order After Actions
-
-**Message Approval:**
-```typescript
-function handleApprove(messageId: string) {
-  await approveMessage(messageId);
-  
-  // Focus next card or completion button
-  const nextCard = document.querySelector('[data-card-index="1"]');
-  if (nextCard) {
-    (nextCard as HTMLElement).focus();
-  } else {
-    document.getElementById('view-history-btn')?.focus();
-  }
-}
-```
-
----
-
-## Reduced Motion Support
-
-### Detecting Preference
-
-```css
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
-```
-
-### In-App Toggle
-
-```typescript
-function SettingsPage() {
-  const [reducedMotion, setReducedMotion] = useState(false);
-  
-  useEffect(() => {
-    if (reducedMotion) {
-      document.documentElement.classList.add('reduce-motion');
-    } else {
-      document.documentElement.classList.remove('reduce-motion');
-    }
-  }, [reducedMotion]);
-  
-  return (
-    <label>
-      <input
-        type="checkbox"
-        checked={reducedMotion}
-        onChange={(e) => setReducedMotion(e.target.checked)}
-      />
-      Reduce motion and animations
-    </label>
-  );
-}
-```
-
----
-
-## Testing Tools
-
-### Automated Testing
-
-**Browser Extensions:**
-- **axe DevTools** - Comprehensive accessibility scan
-- **WAVE** - Visual feedback on issues
-- **Lighthouse** - Includes accessibility audit
-
-**CI/CD Integration:**
-```javascript
-import { axe, toHaveNoViolations } from 'jest-axe';
-
-test('ApprovalCard has no violations', async () => {
-  const { container } = render(<ApprovalCard {...props} />);
-  const results = await axe(container);
-  expect(results).toHaveNoViolations();
-});
-```
-
-### Manual Testing Checklist
-
-**Keyboard Navigation:**
-- [ ] Can navigate entire site with Tab/Shift+Tab
-- [ ] Focus order is logical
-- [ ] All shortcuts work
-- [ ] No keyboard traps
-- [ ] Focus visible at all times
-
-**Screen Reader:**
-- [ ] Page title announced
-- [ ] Headings create logical structure
-- [ ] Forms have proper labels
-- [ ] Buttons have descriptive text
-- [ ] Dynamic updates announced
-
-**Color & Contrast:**
-- [ ] All text meets 4.5:1 contrast
-- [ ] Focus indicators visible
-- [ ] No color-only information
-
-**Motion:**
-- [ ] Respects prefers-reduced-motion
-- [ ] No flashing content
-- [ ] Animations can be disabled
-
----
-
-## Pre-Launch Checklist
-
-**Content:**
-- [ ] All images have alt text
-- [ ] Videos have captions
-- [ ] Headings in logical order
-- [ ] Link text is descriptive
-
-**Navigation:**
-- [ ] Skip to main content link
-- [ ] Keyboard shortcuts documented
-- [ ] Current page clearly indicated
-
-**Forms:**
-- [ ] All inputs have labels
-- [ ] Required fields marked
-- [ ] Error messages specific
-- [ ] Success messages announced
-
-**Interactive:**
-- [ ] All buttons have clear labels
-- [ ] Focus indicators visible
-- [ ] Disabled state clear
-- [ ] Loading states announced
-
-**Testing:**
-- [ ] Automated tests pass
-- [ ] Manual keyboard test complete
-- [ ] Screen reader test complete
-- [ ] Color contrast verified
-
----
-
-## Conclusion
-
-Accessibility is not optional for a $10K product. This guide ensures CareerOS is usable by everyone and meets legal requirements.
-
-**Key Takeaways:**
-1. Build accessibility in from day one
-2. Test with real assistive technology
-3. WCAG AA is minimum
-4. Keyboard navigation is non-negotiable
-
-**Ongoing:**
-- Quarterly accessibility audits
-- User testing with disabled users
-- Continuous improvement
-
----
-
-**Document Owner:** Accessibility Team
-**Review Cycle:** Quarterly
-**Last Updated:** February 15, 2026
+Use `aria-live="polite"` for non-urgent updates ("Message approved")
+and `aria-live="assertive"` only for errors that interrupt flow.
+
+## How to audit a new UI surface
+
+Before merging a new page or significant UI change:
+
+### 1. Keyboard-only walk
+
+Unplug your mouse. Tab through every interactive element on the page:
+
+- [ ] Focus ring is visible on every focusable element
+- [ ] Tab order matches the visual reading order
+- [ ] You can reach every action (no mouse-only buttons)
+- [ ] Modals trap focus and restore on close
+- [ ] Esc closes overlays
+
+### 2. Screen reader check
+
+VoiceOver (macOS), NVDA (Windows), or TalkBack (Android). Navigate
+the page once with the screen reader on:
+
+- [ ] Headings announce in the right hierarchy (`h1` then `h2`, no skips)
+- [ ] Form inputs announce their label
+- [ ] Buttons announce their purpose (icon-only buttons → `aria-label`)
+- [ ] Modal opening announces its title (`aria-labelledby`)
+- [ ] Live-region updates announce when they change
+- [ ] No "graphic" or "image" announcements for decorative SVGs (add `aria-hidden="true"`)
+
+### 3. Contrast check
+
+Pick the smallest text on the surface. In Chrome DevTools, hover the
+element in the Elements panel — the color picker shows the contrast
+ratio against the computed background. Should be ≥4.5:1 for normal
+text, ≥3.0:1 for text 18pt+ or 14pt+ bold.
+
+For batch auditing, install the [axe DevTools extension](https://www.deque.com/axe/devtools/)
+and run it on each page. It catches contrast, missing labels,
+incorrect ARIA, and a lot more.
+
+### 4. Reduced motion
+
+In Chrome DevTools: Cmd+Shift+P → "Emulate prefers-reduced-motion".
+The page should still be usable — every animated transition should
+either disappear instantly or shorten dramatically. The
+`animate-shimmer-slide` and `animate-pulse-glow` are heavy animations
+to spot-check first.
+
+### 5. Zoom
+
+The page should be usable at 200% zoom without horizontal scroll. The
+dashboard rail (`64px` wide) is fixed but the main content reflows.
+
+## Failure modes to watch for
+
+| Symptom | Common cause |
+| --- | --- |
+| Focus ring missing | Custom button that didn't reset `:focus` to use `:focus-visible` |
+| Modal doesn't trap focus | Inline-rendered overlay div instead of `<Modal>` primitive |
+| Keyboard shortcuts fire while typing | Missing `if (e.target instanceof HTMLInputElement) return` guard |
+| Screen reader silent on dynamic content | Forgot the `aria-live` region |
+| Contrast fails on labels | Used `text-white/40` where content lives (`/60` minimum) |
+| Page jumps during load | Skeleton doesn't match content footprint |
+| Reduced motion still has motion | Used a CSS animation property directly instead of Tailwind's `animate-*` or framer-motion |
+
+## Tools
+
+| Tool | What for |
+| --- | --- |
+| Chrome DevTools — Lighthouse | Quick a11y score (catches ~50% of issues) |
+| axe DevTools extension | Better automated checks than Lighthouse |
+| Color contrast eyedropper | Inline contrast verification |
+| NVDA / VoiceOver | Real screen reader walkthrough |
+| Keyboard-only navigation | The most important test — unplug the mouse |
+
+## What's *not* covered
+
+These are known gaps to address in future work, not blockers for the
+current scope:
+
+- No high-contrast Windows mode integration (`forced-colors` media query — TODO).
+- No language attribute on dynamically loaded content (the app is English-only today).
+- Long-form content surfaces don't yet have reading-level optimization (no copy long enough to matter yet).
+- No automated a11y test in CI (axe + Playwright is the right answer; it's a Phase-5+ item).
+
+## References
+
+- [WCAG 2.1 at a glance](https://www.w3.org/WAI/standards-guidelines/wcag/glance/)
+- [WAI-ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/)
+- [Inclusive Components](https://inclusive-components.design/) — Heydon Pickering's pattern library, our north star for primitive design
+- [VISUAL_DNA.md §5](VISUAL_DNA.md#5-accessibility--non-negotiables) — the design-system contract

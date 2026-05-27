@@ -2,74 +2,83 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue?style=for-the-badge&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)
-![Next.js](https://img.shields.io/badge/Next.js-black?style=for-the-badge&logo=next.js&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-14-black?style=for-the-badge&logo=next.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=for-the-badge&logo=typescript&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
+![Supabase](https://img.shields.io/badge/Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)
+![Anthropic](https://img.shields.io/badge/Claude-4.x-cc785c?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)
 
-CareerOS is an AI-powered platform designed to accelerate career growth and networking through automation. It leverages a multi-agent system to discover opportunities, manage professional relationships, and automate outreach, allowing users to focus on high-value interactions.
+**CareerOS** is an AI-driven career-acceleration SaaS. Upload your resume,
+set your goals, and a tiered agent pipeline discovers opportunities,
+generates personalized outreach, and tracks the entire CRM — leaving you
+to do only the high-value interactions a human can't be replaced for.
 
-## Key Features
+## What's inside
 
-*   **Multi-Agent Architecture**: Orchestrates six specialized AI agents for discovery, outreach, research, and profile management.
-*   **Intelligent Discovery**: Automates the search for job opportunities, GitHub repositories, and research papers (via arXiv and Google Scholar).
-*   **Personalized Outreach**: Generates context-aware, high-quality messages for LinkedIn and email using LLMs.
-*   **Research Module**: Specialized capabilities for academic discovery, including faculty scraping and publication matching.
-*   **CRM & Analytics**: comprehensive dashboard for tracking contacts, campaigns, and engagement metrics.
-*   **Production Ready**: Fully dockerized with CI/CD pipelines and scalable infrastructure.
+- **Tiered LLM routing** — Claude Haiku 4.5 for triage/scoring, Claude
+  Sonnet 4.7 only for outbound generation, OpenAI fallback on 5xx.
+  Prompt caching on the stable system context drives per-active-user
+  cost down to **$0.10–$0.50/month** at realistic usage.
+- **Supabase Auth** — Google OAuth + email/password. Multi-device session
+  management built in. Postgres Row-Level Security on every domain table.
+- **Async agent pipeline** — Celery workers running discovery + scoring +
+  outreach generation, with retries, exponential backoff, and
+  `(user_id, source_url)` idempotency keys.
+- **Production-grade safety** — global FastAPI exception handler (no
+  stack-trace leaks), rate limiter with circuit breaker, per-user daily
+  $ budget on LLM calls with hard cap, prompt-injection defenses on every
+  agent prompt, full LLM call audit ledger.
+- **Modern Next.js** — App Router, real server-side route protection,
+  end-to-end zod-typed API client, SWR with optimistic mutations,
+  accessible modals with focus-trap, WCAG-AA contrast.
 
-## Architecture Overview
+## Stack
 
-The system is split into two core components:
+| Layer | Choice |
+| --- | --- |
+| Frontend | Next.js 14 (App Router) + Tailwind + zod + SWR |
+| Backend | FastAPI + SQLAlchemy async + Alembic migrations |
+| Auth | Supabase Auth (Google OAuth + email/password) |
+| Database | Supabase Postgres + pgvector + RLS |
+| Vector store | pgvector (same Postgres — no separate Chroma) |
+| Cache + queue | Upstash Redis (broker for Celery + rate-limit window store) |
+| LLM | Anthropic Claude 4.x (primary) + OpenAI (embeddings + fallback) |
+| Observability | Sentry (optional) with PII scrubbing |
+| Hosting | Fly.io (backend + worker) + Vercel (frontend) + Supabase + Upstash |
 
-### Backend
-*   **Framework**: FastAPI (Python)
-*   **AI Engine**: CrewAI + LangChain + OpenAI GPT-4
-*   **Database**: Supabase (PostgreSQL) + ChromaDB (Vector Store)
-*   **Task Queue**: Celery + Redis
+## Quick start
 
-### Frontend
-*   **Framework**: Next.js 14 (App Router)
-*   **Styling**: Tailwind CSS + Shadcn UI
-*   **State Management**: Zustand
+You need a Supabase project, an Anthropic API key, and an OpenAI API key.
+See [GETTING_STARTED.md](GETTING_STARTED.md) for the step-by-step.
 
-## Quick Start
+```bash
+git clone https://github.com/msrishav-28/career-os.git
+cd career-os
+cp backend/.env.example backend/.env       # fill in real keys
+cp frontend/.env.example frontend/.env.local
 
-### Prerequisites
-*   Docker and Docker Compose
-*   OpenAI API Key
-*   Supabase Account
+docker-compose up --build
+# Frontend  -> http://localhost:3000
+# Backend   -> http://localhost:8000
+# API docs  -> http://localhost:8000/docs
+```
 
-### Installation
-
-1.  **Clone the repository**
-    ```bash
-    git clone https://github.com/msrishav-28/career-os.git
-    cd career-os
-    ```
-
-2.  **Configure Environment**
-    Create a `.env` file in the root directory (see `env.example` for reference).
-
-3.  **Start Services**
-    ```bash
-    docker-compose up -d
-    ```
-
-The application will be available at:
-*   **Frontend**: http://localhost:3000
-*   **Backend API**: http://localhost:8000
-*   **API Documentation**: http://localhost:8000/docs
+The backend container runs `alembic upgrade head` on startup, so the
+schema lands automatically.
 
 ## Documentation
 
-*   [Getting Started](GETTING_STARTED.md): Detailed setup and usage guide.
-*   [Deployment Guide](docs/DEPLOYMENT.md): Instructions for deploying to Railway and Vercel.
-*   [API Reference](docs/API.md): Endpoint documentation.
-*   [Contributing](docs/CONTRIBUTING.md): Guidelines for code contributions.
-*   [Research Module](docs/RESEARCH_MODULE.md): Documentation for the academic discovery features.
+| | |
+| --- | --- |
+| [GETTING_STARTED.md](GETTING_STARTED.md) | Local dev setup: Supabase project, env files, docker-compose. |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System shape: request flow, RLS model, LLM router tiering. |
+| [docs/API.md](docs/API.md) | Real route surface — auto-checked against `backend/api/routes/`. |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Deploy to Fly.io + Vercel + Supabase + Upstash (cost-zero at MVP). |
+| [docs/VISUAL_DNA.md](docs/VISUAL_DNA.md) | Design system reference. Every primitive, color, spacing, focus state. |
+| [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | PR workflow, conventional commits, what to run before pushing. |
+| [docs/ACCESSIBILITY_TESTING.md](docs/ACCESSIBILITY_TESTING.md) | A11y test plan + how to audit a new UI surface. |
+| [docs/CHANGELOG.md](docs/CHANGELOG.md) | Release notes. |
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+MIT — see [LICENSE](LICENSE).

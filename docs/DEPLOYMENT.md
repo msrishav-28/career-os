@@ -1,110 +1,194 @@
-# Deployment Guide
+# Deployment guide
 
-![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=for-the-badge&logo=fastapi)
-![Next.js](https://img.shields.io/badge/next.js-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)
-![Neon](https://img.shields.io/badge/Neon-00E599?style=for-the-badge&logo=postgresql&logoColor=white)
-![Railway](https://img.shields.io/badge/Railway-0B0D0E?style=for-the-badge&logo=railway&logoColor=white)
-![Vercel](https://img.shields.io/badge/Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)
-![Docker](https://img.shields.io/badge/docker-%230db7ed.svg?style=for-the-badge&logo=docker&logoColor=white)
+CareerOS production deploy is **Fly.io + Vercel + Supabase + Upstash**.
+Every layer has a free tier that covers MVP traffic, so a brand-new
+deploy costs $0/month until you have paying users.
 
-This document provides step-by-step instructions to deploy CareerOS to a production environment.
+| Layer | Service | MVP cost |
+| --- | --- | --- |
+| Frontend | Vercel Hobby | $0 |
+| Backend API | Fly.io shared-cpu-1x (1 always-on VM) | $0 (within the 3-VM free tier) |
+| Celery worker + beat | Fly.io shared-cpu-1x (1 VM, 2 processes) | $0 |
+| Postgres + Auth + Storage | Supabase Free | $0 up to 500 MB / 50K MAU |
+| Redis (broker + rate-limit) | Upstash Free | $0 up to 10K cmds/day |
+| LLM | Anthropic + OpenAI | ~$0.10–$0.50 / active user / month |
+| Error tracking (optional) | Sentry Developer | $0 up to 5K events / month |
 
-## Prerequisites
+## Prereqs
 
-Ensure you have the following accounts and tools ready:
+Install the Fly CLI:
 
-*   **GitHub Account**: To host the repository.
-*   **Railway Account**: For hosting the Backend and Redis.
-*   **Vercel Account**: For hosting the Frontend.
-*   **Neon Account**: For the PostgreSQL database.
-*   **OpenAI API Key**: For the AI agents.
+```bash
+curl -L https://fly.io/install.sh | sh
+flyctl auth login
+```
 
-## 1. Database Setup (Neon)
+You'll also need accounts on:
 
-1.  **Create Project**: Log in to Neon and create a new project.
-2.  **Save Credentials**: Copy the Postgres connection string (`DATABASE_URL`).
-3.  **Run Migrations**:
+- Supabase (production project — separate from dev)
+- Upstash (Redis)
+- Vercel (link to your GitHub fork)
+- Anthropic + OpenAI (production API keys)
+- Sentry (optional)
 
-    ```bash
-    cd backend
-    alembic upgrade head
-    ```
+## 1. Production Supabase project
 
-## 2. Backend Deployment (Railway)
+1. Create a new Supabase project. **Free tier is fine.**
+2. **Authentication → Providers → Google**: enable OAuth, add
+   redirect URLs:
+   ```
+   https://<your-vercel-prod-domain>/auth/callback
+   ```
+3. **Project Settings → Connection String**: copy the **pooled**
+   connection string (port 6543, transaction mode). Rewrite the scheme
+   to `postgresql+asyncpg://` for the backend's `DATABASE_URL`.
+4. **Project Settings → API**: copy
+   - `Project URL` → `SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_URL`
+   - `anon` key → `SUPABASE_ANON_KEY` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+   - `service_role` key → `SUPABASE_SERVICE_ROLE_KEY` (keep this off the frontend)
+5. **Project Settings → API → JWT Settings**: copy the secret →
+   `SUPABASE_JWT_SECRET`.
 
-The backend is configured to run on Railway using the provided `railway.json` configuration.
+## 2. Upstash Redis
 
-1.  **Create Service**:
-    *   Log in to Railway.
-    *   Click "New Project" > "Deploy from GitHub repo".
-    *   Select your `career-os` repository.
-2.  **Configure Environment Variables**:
-    Before the build completes, go to the "Variables" tab and add the following:
+Create a free Redis database. Copy the **REDIS_URL** (the `redis://`
+form with credentials embedded) — that's your `REDIS_URL` secret.
 
-    | Variable | Description |
-    | :--- | :--- |
-    | `OPENAI_API_KEY` | Your OpenAI API key (sk-...) |
-    | `DATABASE_URL` | Neon Postgres connection string |
-    | `SECRET_KEY` | A long random string for security |
-    | `REDIS_URL` | Connection string for Redis (see step 3) |
+## 3. Fly.io — backend API
 
-3.  **Add Redis**:
-    *   In your Railway project, click "New" > "Database" > "Redis".
-    *   Once created, copy the `REDIS_URL` and add it to your Backend service variables.
-4.  **Deploy**:
-    *   Railway will automatically build and deploy using the `railway.json` settings.
-    *   **Verify**: Once deployed, you will get a public URL (e.g., `https://web-production-xxxx.up.railway.app`). Open `https://<YOUR_URL>/docs` to see the API documentation.
+The `fly.toml` at the repo root is configured for the API.
 
-## 3. Worker Setup (Railway)
+```bash
+flyctl launch --no-deploy --copy-config --name careeros-api --region iad
+```
 
-For background tasks (Celery agents), you need to run a worker process.
+Set every secret in one shot:
 
-1.  **Add Service**:
-    *   In the same Railway project, add the GitHub repo again (or use "Monorepo" setup if you know how).
-    *   Alternatively, you can define multiple services in `railway.toml` (recommended for advanced users) or just run the worker in the main container (not recommended for high scale).
-    *   **Recommended**: Create a *Shell* service or a second instance of the repo.
-2.  **Start Command**:
-    *   Override the "Start Command" in settings to: `cd backend && celery -A tasks.celery_app worker --loglevel=info --pool=solo`
-3.  **Variables**: Use the exact same variables as the Backend service.
+```bash
+flyctl secrets set -a careeros-api \
+  ANTHROPIC_API_KEY=sk-ant-... \
+  OPENAI_API_KEY=sk-... \
+  DATABASE_URL="postgresql+asyncpg://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres" \
+  REDIS_URL="redis://default:<token>@<region>-redis.upstash.io:6379" \
+  SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" \
+  SUPABASE_URL="https://<ref>.supabase.co" \
+  SUPABASE_ANON_KEY="eyJ..." \
+  SUPABASE_SERVICE_ROLE_KEY="eyJ..." \
+  SUPABASE_JWT_SECRET="<jwt-secret>" \
+  ALLOWED_ORIGINS="https://<your-vercel-prod-domain>" \
+  ADMIN_EMAILS="you@example.com" \
+  SENTRY_DSN=""   # leave blank to disable Sentry
+```
 
-## 4. Frontend Deployment (Vercel)
+Deploy:
 
-1.  **Import Project**:
-    *   Log in to Vercel.
-    *   Click "Add New..." > "Project".
-    *   Import your `career-os` repository.
-2.  **Configure Build**:
-    *   **Framework Preset**: Next.js
-    *   **Root Directory**: `frontend` (Important: Click "Edit" and select the `frontend` folder).
-3.  **Environment Variables**:
-    Add the following environment variables:
+```bash
+flyctl deploy -a careeros-api
+```
 
-    | Variable | Description |
-    | :--- | :--- |
-    | `NEXT_PUBLIC_API_URL` | The Railway Backend URL (no trailing slash) |
-    | `DATABASE_URL` | Neon Postgres connection string (for Auth.js adapter) |
-    | `NEXTAUTH_URL` | Your Vercel URL (e.g., `https://yourapp.vercel.app`) |
-    | `NEXTAUTH_SECRET` | Random secret for NextAuth |
-    | `GITHUB_ID` | GitHub OAuth client id (if using GitHub) |
-    | `GITHUB_SECRET` | GitHub OAuth secret |
-    | `EMAIL_SERVER` | SMTP connection string for email magic links |
-    | `EMAIL_FROM` | From address |
+`fly.toml` runs `alembic upgrade head` as the **release_command**, so
+migrations apply before any new machine accepts traffic. A failed
+migration aborts the deploy — half-migrated state is impossible.
 
-4.  **Deploy**:
-    *   Click "Deploy".
-    *   Vercel will build and serve the application.
-    *   **Verify**: Open the provided Vercel URL. You should see the dashboard.
+Verify:
 
-## 5. Verification Checklist
+```bash
+curl https://careeros-api.fly.dev/health
+# {"status":"healthy","environment":"production","checks":{"db":true,"redis":true}}
+```
 
-1.  **Frontend Load**: The dashboard loads without errors.
-2.  **Login/Auth**: (If enabled) You can sign up/login.
-3.  **API Connectivity**: Check the browser network tab to ensure calls to `/api/...` are succeeding (200 OK).
-4.  **Database Connection**: Create a test contact or task to verify data persistence in Postgres (Neon).
-5.  **Agent Execution**: Trigger a "Discovery" task and check Railway logs to see the agents in action.
+## 4. Fly.io — Celery worker + beat
 
-## Troubleshooting
+```bash
+flyctl launch --no-deploy --copy-config --name careeros-worker \
+  --region iad --config fly.worker.toml
+```
 
-*   **CORS Errors**: If you see CORS errors in the browser console, ensure your Backend `api/main.py` has the Vercel domain added to the `allow_origins` list (or `["*"]` for testing).
-*   **Build Failures**: Check that you pointed Vercel to the `frontend` directory, not the root.
-*   **Database Errors**: Ensure you ran `alembic upgrade head`.
+Reuse every secret from the API app (the worker needs the same DB,
+Redis, LLM keys):
+
+```bash
+flyctl secrets list -a careeros-api -j | jq -r '.[].name' | \
+  xargs -I{} sh -c 'val=$(flyctl ssh console -a careeros-api -C "printenv {}" 2>/dev/null); \
+                    flyctl secrets set -a careeros-worker {}="$val"'
+```
+
+(Or set them manually if the loop above is fragile — the secret names
+are the same as in step 3.)
+
+```bash
+flyctl deploy -c fly.worker.toml -a careeros-worker
+flyctl status -a careeros-worker  # both `worker` and `beat` processes should show 1 running
+```
+
+## 5. Vercel — frontend
+
+1. Import the repo into Vercel.
+2. **Settings → Environment Variables** (Production + Preview):
+
+   | Name | Value |
+   | --- | --- |
+   | `NEXT_PUBLIC_API_URL` | `https://careeros-api.fly.dev` |
+   | `NEXT_PUBLIC_SUPABASE_URL` | `https://<ref>.supabase.co` |
+   | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | `eyJ...` |
+
+3. **Settings → Build & Development Settings**: framework auto-detects
+   as Next.js. Root directory: `frontend/`. Output directory: leave
+   default. Install command: `npm install`. Build command: `npm run build`.
+4. Deploy. Once live, copy the production URL into Supabase Auth →
+   Providers → Google redirect list (in addition to the localhost one).
+
+## 6. GitHub Actions auto-deploy
+
+The repo ships with `.github/workflows/deploy.yml`. On every push to
+`main` it runs:
+
+1. `flyctl deploy` for the API app (release_command applies migrations).
+2. `flyctl deploy` for the worker app.
+3. Post-deploy `/health` smoke check (60s polling) — fails the workflow
+   if the API never returns 200.
+4. `amondnet/vercel-action` for the frontend (only after backend is up).
+
+Required GitHub secrets:
+
+| Secret | What to set |
+| --- | --- |
+| `FLY_API_TOKEN` | `flyctl auth token` |
+| `FLY_APP_API` | `careeros-api` (or your app name) |
+| `FLY_APP_WORKER` | `careeros-worker` |
+| `API_HEALTH_URL` | `https://careeros-api.fly.dev/health` |
+| `VERCEL_TOKEN` | From Vercel → Account → Tokens |
+| `VERCEL_ORG_ID` | From Vercel → Settings → General |
+| `VERCEL_PROJECT_ID` | From Vercel project → Settings → General |
+| `GITLEAKS_LICENSE` | Optional (public repos work without it) |
+
+## Post-deploy checklist
+
+- [ ] `https://<vercel-domain>/` redirects to `/login` for unauthenticated users (middleware works)
+- [ ] Google sign-in completes the OAuth round-trip and lands on `/dashboard`
+- [ ] `GET https://careeros-api.fly.dev/health` returns 200
+- [ ] `flyctl logs -a careeros-api | grep "Compiled successfully"` (or `Application startup complete`)
+- [ ] `flyctl logs -a careeros-worker | grep "celery@"` — both worker + beat processes alive
+- [ ] Settings → Account → Active devices lists at least your current session
+- [ ] Cross-tenant probe: hit `/api/contacts/00000000-0000-0000-0000-000000000000` with your token → 404 (RLS hides it)
+
+## Scaling beyond MVP
+
+You stay free until any of:
+
+- Supabase Postgres > 500 MB → upgrade to Pro ($25/mo)
+- Supabase MAU > 50K → upgrade to Pro
+- Upstash Redis > 10K commands/day → Pay-as-you-go (~$0.20 / 100K cmds)
+- Fly.io concurrent users blow past one shared-CPU VM → add a second machine
+  (`flyctl scale count 2`) or bump to `shared-cpu-2x`
+- Sentry events > 5K/month → Team plan ($26/mo)
+
+At ~1000 active users you're still under $50/month total infra spend.
+
+## Rollback
+
+`flyctl releases list -a careeros-api` shows the release history.
+`flyctl releases rollback -a careeros-api` reverts to the previous
+release. Migrations are not auto-reversed — keep schema changes
+backward-compatible for one release so a rollback doesn't break the
+older code reading the newer schema.
