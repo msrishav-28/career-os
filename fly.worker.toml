@@ -1,0 +1,55 @@
+# CareerOS Celery worker + beat — Fly.io app config.
+#
+# Sibling app to ``careeros-api`` (see ``fly.toml``). Runs two
+# processes from the same image:
+#
+#   worker — Celery worker consuming the Redis broker
+#   beat   — Celery beat scheduling periodic tasks
+#
+# We deliberately keep this as a separate Fly app rather than another
+# process group on the API app so the worker can:
+#
+#   * scale independently when discovery batches spike,
+#   * crash and restart without flipping the API health check,
+#   * be paused (`flyctl scale count 0 -a careeros-worker`) during
+#     an incident without dropping web traffic.
+#
+# First-time setup:
+#
+#   flyctl launch --no-deploy --name careeros-worker --copy-config fly.worker.toml
+#   # Reuse the API app's secrets (DATABASE_URL, REDIS_URL, ANTHROPIC_API_KEY,
+#   # etc.) so the two apps stay in sync:
+#   flyctl secrets list -a careeros-api | tail -n +2 | awk '{print $1}' \
+#     | xargs -I{} sh -c 'flyctl secrets set -a careeros-worker {}=$(flyctl secrets get -a careeros-api {})'
+#   flyctl deploy -c fly.worker.toml
+
+app = "careeros-worker"
+primary_region = "iad"
+
+[build]
+  dockerfile = "backend/Dockerfile"
+
+[env]
+  ENVIRONMENT = "production"
+  # No HTTP service runs in this app — block port 8000 from being
+  # interpreted as an HTTP service in case the image's default CMD
+  # leaks through.
+  PORT = "0"
+
+# Two Fly "processes" sharing the same image. ``flyctl scale count``
+# can target each independently.
+[processes]
+  # Celery worker — eats the queue. --pool=solo is the simplest pool
+  # that works under Fly's containerized cgroup, and the workload is
+  # I/O-bound (LLM calls, HTTP) so prefork doesn't buy much.
+  worker = "celery -A tasks.celery_app worker --loglevel=info --pool=solo --concurrency=2"
+  # Celery beat — schedules periodic jobs. Persists its schedule file
+  # on local disk so a container restart doesn't lose state.
+  beat   = "celery -A tasks.celery_app beat --loglevel=info --schedule=/tmp/celerybeat-schedule"
+
+# Smallest viable shape — the worker mostly waits on network.
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory_mb = 512
+  processes = ["worker", "beat"]

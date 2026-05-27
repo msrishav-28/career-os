@@ -1,8 +1,21 @@
-# CareerOS Docker Compose — Production-Grade Configuration
-# Per ELITE_REDESIGN_MASTER_PLAN.md §5.2 — Docker-First Architecture
-# Per DEPLOYMENT.md — Worker Setup
+# CareerOS local-development stack.
 #
-# Services: postgres, redis, chromadb, backend, celery-worker, celery-beat, frontend
+# Services: postgres + pgvector, redis, backend (FastAPI), worker
+# (Celery), beat (Celery scheduler), frontend (Next.js).
+#
+# Phase-2 changes from the previous compose:
+#   - Postgres image switched to ankane/pgvector (Postgres 16 + the
+#     pgvector extension preinstalled), so the 0001 baseline
+#     `CREATE EXTENSION vector` migration succeeds out of the box.
+#   - Dropped the setup_db.sql init mount. Alembic is the single source
+#     of schema truth; the backend container runs `alembic upgrade head`
+#     before uvicorn (see scripts/entrypoint.sh).
+#   - Dropped the legacy NextAuth + DATABASE_URL env vars on the
+#     frontend service; the only frontend vars Next.js needs are
+#     NEXT_PUBLIC_* (Supabase URL + anon key + API URL).
+#   - Backend env block extended with SUPABASE_* and ANTHROPIC_API_KEY
+#     so the new Phase-2 modules (auth/supabase.py, llm/router.py)
+#     work end-to-end.
 #
 # Usage:
 #   docker-compose up -d
@@ -12,7 +25,8 @@ version: '3.9'
 
 services:
   postgres:
-    image: postgres:16-alpine
+    # ankane/pgvector ships pgvector + uuid-ossp + Postgres 16 in one image.
+    image: ankane/pgvector:v0.5.1
     environment:
       POSTGRES_DB: careeros
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -21,7 +35,6 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./backend/scripts/setup_db.sql:/docker-entrypoint-initdb.d/01-schema.sql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
       interval: 10s
@@ -42,17 +55,33 @@ services:
 
   backend:
     build: ./backend
+    # Run migrations before serving. Idempotent; safe to re-run.
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn api.main:app --host 0.0.0.0 --port 8000"
     ports:
       - "8000:8000"
     environment:
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      # LLM
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      # Supabase (Auth + Storage). Optional locally — the backend falls
+      # back to the legacy JWT verifier when SUPABASE_JWT_SECRET is unset.
+      - SUPABASE_URL=${SUPABASE_URL:-}
+      - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY:-}
+      - SUPABASE_JWT_SECRET=${SUPABASE_JWT_SECRET:-}
+      # Database / cache
       - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://postgres:postgres@postgres:5432/careeros}
       - REDIS_URL=redis://redis:6379/0
+      # Security
       - SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-me}
       - ENVIRONMENT=${ENVIRONMENT:-development}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000}
       - ADMIN_EMAILS=${ADMIN_EMAILS:-}
+      # Monitoring
       - SENTRY_DSN=${SENTRY_DSN:-}
+      # Scrapers / proxies (optional)
       - BRIGHTDATA_HOST=${BRIGHTDATA_HOST:-}
       - BRIGHTDATA_USER=${BRIGHTDATA_USER:-}
       - BRIGHTDATA_PASS=${BRIGHTDATA_PASS:-}
@@ -74,13 +103,16 @@ services:
     build: ./backend
     command: celery -A tasks.celery_app worker --loglevel=info --pool=solo
     environment:
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - SUPABASE_URL=${SUPABASE_URL:-}
+      - SUPABASE_JWT_SECRET=${SUPABASE_JWT_SECRET:-}
       - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://postgres:postgres@postgres:5432/careeros}
       - REDIS_URL=redis://redis:6379/0
       - SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-me}
       - ENVIRONMENT=${ENVIRONMENT:-development}
     depends_on:
-      postgres:
+      backend:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -90,9 +122,12 @@ services:
 
   celery-beat:
     build: ./backend
-    command: celery -A tasks.celery_app beat --loglevel=info
+    # Persist the beat schedule across restarts so a container bounce
+    # doesn't lose scheduled jobs.
+    command: celery -A tasks.celery_app beat --loglevel=info --schedule=/tmp/celerybeat-schedule
     environment:
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://postgres:postgres@postgres:5432/careeros}
       - REDIS_URL=redis://redis:6379/0
       - SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-me}
@@ -104,17 +139,21 @@ services:
     restart: unless-stopped
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        # Bake the public env vars into the Next.js client bundle at
+        # build time. These are exposed to the browser anyway.
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}
     ports:
       - "3000:3000"
     environment:
+      # Runtime env. NEXT_PUBLIC_* are also read at runtime by SSR.
       - NEXT_PUBLIC_API_URL=http://backend:8000
-      - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/careeros}
-      - NEXTAUTH_URL=${NEXTAUTH_URL:-http://localhost:3000}
-      - NEXTAUTH_SECRET=${NEXTAUTH_SECRET:-dev-secret-change-me}
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
+      - NEXT_PUBLIC_SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL:-}
+      - NEXT_PUBLIC_SUPABASE_ANON_KEY=${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}
     depends_on:
       backend:
         condition: service_healthy

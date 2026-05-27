@@ -1,33 +1,99 @@
+# CareerOS production deploy pipeline.
+#
+# Phase-2 changes:
+#   - Railway is gone. Backend + worker deploy to Fly.io as two
+#     separate apps (careeros-api, careeros-worker).
+#   - Alembic migrations land inside the Fly release_command (see
+#     fly.toml), so they run atomically before any new machine
+#     receives traffic. No separate migration step here.
+#   - Post-deploy smoke check hits /health on the API host and waits
+#     up to 60s for a 200 before declaring success.
+#
+# Required GitHub Actions secrets:
+#   FLY_API_TOKEN          — flyctl auth token
+#   FLY_APP_API            — API app name (default: careeros-api)
+#   FLY_APP_WORKER         — Worker app name (default: careeros-worker)
+#   API_HEALTH_URL         — Public URL of the API (e.g. https://careeros-api.fly.dev/health)
+#   VERCEL_TOKEN           — Vercel deploy token
+#   VERCEL_ORG_ID
+#   VERCEL_PROJECT_ID
+
 name: Deploy
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   deploy-backend:
+    name: Deploy API + Worker to Fly.io
     runs-on: ubuntu-latest
-    
+    timeout-minutes: 15
     steps:
-    - uses: actions/checkout@v3
-    
-    - name: Deploy to Railway
-      uses: bervProject/railway-deploy@v1.0.0
-      with:
-        railway_token: ${{ secrets.RAILWAY_TOKEN }}
-        service: backend
-  
+      - uses: actions/checkout@v4
+
+      - name: Install flyctl
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Deploy API (runs alembic upgrade head via release_command)
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          flyctl deploy \
+            --remote-only \
+            --config fly.toml \
+            --app ${{ secrets.FLY_APP_API || 'careeros-api' }}
+
+      - name: Deploy worker
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          flyctl deploy \
+            --remote-only \
+            --config fly.worker.toml \
+            --app ${{ secrets.FLY_APP_WORKER || 'careeros-worker' }}
+
+      - name: Post-deploy smoke check (/health)
+        env:
+          HEALTH_URL: ${{ secrets.API_HEALTH_URL }}
+        run: |
+          if [ -z "$HEALTH_URL" ]; then
+            echo "API_HEALTH_URL secret is not set; skipping smoke check."
+            exit 0
+          fi
+          echo "Polling $HEALTH_URL for up to 60s..."
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /tmp/health.json -w "%{http_code}" "$HEALTH_URL" || true)
+            if [ "$code" = "200" ]; then
+              echo "API healthy on attempt $i:"
+              cat /tmp/health.json
+              exit 0
+            fi
+            echo "  attempt $i: HTTP $code"
+            sleep 2
+          done
+          echo "API never returned 200 within 60s — deploy considered failed."
+          exit 1
+
   deploy-frontend:
+    name: Deploy frontend to Vercel
     runs-on: ubuntu-latest
-    
+    timeout-minutes: 10
+    # Don't ship a frontend pointing at a backend that's not up yet.
+    needs: deploy-backend
     steps:
-    - uses: actions/checkout@v3
-    
-    - name: Deploy to Vercel
-      uses: amondnet/vercel-action@v20
-      with:
-        vercel-token: ${{ secrets.VERCEL_TOKEN }}
-        vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
-        vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
-        vercel-args: '--prod'
-        working-directory: ./frontend
+      - uses: actions/checkout@v4
+
+      - name: Deploy to Vercel
+        uses: amondnet/vercel-action@v25
+        with:
+          vercel-token: ${{ secrets.VERCEL_TOKEN }}
+          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
+          vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
+          vercel-args: "--prod"
+          working-directory: ./frontend

@@ -1,11 +1,13 @@
 # CareerOS CI Pipeline
-# Per TESTING_STRATEGY.md §CI/CD Pipeline
 #
 # Stages:
-#   1. Secret Scan     — Gitleaks
-#   2. Backend Tests   — pytest with coverage (85% target), syntax check
-#   3. Frontend Tests  — Jest, lint, type check, build
-#   4. Security Scan   — Snyk
+#   1. secret-scan   — Gitleaks
+#   2. test-backend  — syntax check, pytest with coverage, black + flake8 (real gates)
+#   3. test-frontend — npm ci, eslint --max-warnings 0, tsc --noEmit, next build
+#
+# Phase-2 change: the `|| true` cheats on the lint/format/typecheck
+# steps are gone. CI failures now match what would fail on a developer's
+# machine — no more green badges hiding real problems.
 
 name: CI
 
@@ -15,14 +17,22 @@ on:
   pull_request:
     branches: [main, develop]
 
+permissions:
+  contents: read
+
 jobs:
   secret-scan:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Gitleaks needs history to scan diff ranges.
+          fetch-depth: 0
       - name: Gitleaks scan
         uses: gitleaks/gitleaks-action@v2
         env:
+          # GITLEAKS_LICENSE is optional for public repos; the action
+          # warns + continues without it.
           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
 
   test-backend:
@@ -36,6 +46,22 @@ jobs:
           - 6379:6379
         options: >-
           --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      # Real Postgres + pgvector so any test that touches Alembic
+      # migrations or the vector_embeddings table works in CI.
+      postgres:
+        image: ankane/pgvector:v0.5.1
+        env:
+          POSTGRES_DB: careeros_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
@@ -55,7 +81,7 @@ jobs:
           cd backend
           pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pytest pytest-asyncio pytest-cov black flake8
+          pip install black==24.8.0 flake8==7.1.1
 
       - name: Syntax check (all Python files)
         run: |
@@ -65,6 +91,8 @@ jobs:
           errors = []
           ok = 0
           for root, dirs, files in os.walk('.'):
+              # Skip cached/generated dirs
+              dirs[:] = [d for d in dirs if d not in ('__pycache__', '.pytest_cache', 'htmlcov')]
               for f in files:
                   if f.endswith('.py'):
                       path = os.path.join(root, f)
@@ -82,20 +110,32 @@ jobs:
           print('All files pass syntax check')
           "
 
+      - name: Run Alembic migrations against test DB
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/careeros_test
+        run: |
+          cd backend
+          alembic upgrade head
+
       - name: Run tests with coverage
         env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/careeros_test
           REDIS_URL: redis://localhost:6379/0
           SECRET_KEY: test-secret-key-for-ci
           ENVIRONMENT: test
+          # LLM tests skip themselves when these are absent — they're
+          # not required for the suite to be green.
+          ANTHROPIC_API_KEY: ""
+          OPENAI_API_KEY: ""
         run: |
           cd backend
           pytest tests/ -v --tb=short --cov=. --cov-report=term-missing --cov-report=xml
 
-      - name: Check code style
+      - name: Lint (black + flake8) — real gates, no '|| true'
         run: |
           cd backend
-          black --check . --line-length=120 || true
-          flake8 . --max-line-length=120 --ignore=E501,W503 || true
+          black --check . --line-length=120
+          flake8 . --max-line-length=120 --ignore=E501,W503,E203
 
   test-frontend:
     runs-on: ubuntu-latest
@@ -114,16 +154,26 @@ jobs:
       - name: Install dependencies
         run: |
           cd frontend
-          npm ci || npm install
+          npm ci
 
-      - name: Lint
+      - name: Lint (zero-warning gate)
         run: |
           cd frontend
-          npm run lint || true
+          npx eslint . --max-warnings 0
+
+      - name: Typecheck
+        run: |
+          cd frontend
+          npx tsc --noEmit
 
       - name: Build
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8000
+          # Placeholder Supabase env vars so `next build` doesn't fail
+          # on the throw-on-missing client constructors. Real values
+          # come from Vercel project settings at deploy time.
+          NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
         run: |
           cd frontend
           npm run build
-        env:
-          NEXT_PUBLIC_API_URL: http://localhost:8000
