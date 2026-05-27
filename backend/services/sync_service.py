@@ -115,17 +115,21 @@ class SyncService:
         # Step 1: Delete from Postgres (scoped to user_id; defense-in-depth)
         deleted = await contacts_repo.delete(session, contact_id, user_id)
 
-        # Step 2: Delete from Vector DB
+        # Step 2: Delete the contact's vector rows too. The new
+        # vector_service stores everything in a single table keyed by
+        # (user_id, collection), so we query by metadata to locate the
+        # rows and then delete by id.
         try:
-            # We stored contact_id as metadata
-            # For simplicity using PGVector we'll query by metadata first to get ids, or just catch exception if not implemented
-            collection_name = f"network_knowledge_{user_id}"
-            results = vector_service.query_documents(collection_name, "", n_results=100, where={"contact_id": str(contact_id)})
-            
-            # Since PGVector from Langchain doesn't easily expose IDs in this interface, we might need a direct DB call
-            # For now we'll pass to vector_service.delete_documents if we can get IDs (which our query doesn't return currently)
-            # In a real implementation we'd extend vector_service to support delete_by_metadata
-            pass
+            rows = vector_service.query_documents(
+                str(user_id),
+                "network_knowledge",
+                query_text="",
+                n_results=100,
+                where={"contact_id": str(contact_id)},
+            )
+            ids = [r["id"] for r in rows if r.get("id")]
+            if ids:
+                vector_service.delete_documents(str(user_id), ids)
         except Exception as e:
             logger.warning(f"Vector DB delete sync failed for contact {contact_id}: {e}")
 

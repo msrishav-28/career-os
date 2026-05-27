@@ -1,60 +1,39 @@
-from crewai import Agent
-from tools.vector_tools import ProfileQueryTool, StoreProfileTool
+"""
+Profile-fit prompt builders.
+
+Phase-2 rewrite: CrewAI/LangChain dependencies removed. The
+``create_profile_analysis_prompt`` builder is preserved (untrusted
+opportunity fields are wrapped via ``ud()``). Callers run it through
+``llm.router.complete(tier=Tier.TRIAGE, ...)`` — profile-fit scoring
+is a triage-tier task, no need to burn Sonnet credits on it.
+"""
+from __future__ import annotations
+
 from config.prompts import (
     PROFILE_AGENT_ROLE,
     PROFILE_AGENT_GOAL,
-    PROFILE_AGENT_BACKSTORY
+    PROFILE_AGENT_BACKSTORY,
 )
-from langchain_openai import ChatOpenAI
-from config.settings import settings
 from utils.prompt_safety import ud, UNTRUSTED_DATA_DIRECTIVE
 
 
-def create_profile_agent(user_id: str = None) -> Agent:
-    """
-    Create the Profile Intelligence Agent
-    
-    This agent maintains accurate, up-to-date representation of user's skills,
-    projects, experiences, and career goals. It uses RAG to answer questions
-    about the user's qualifications.
-    """
-    
-    llm = ChatOpenAI(
-        model="gpt-4o-mini",
-        temperature=0.3,  # Lower temperature for factual responses
-        api_key=settings.OPENAI_API_KEY
-    )
-    
-    tools = [
-        ProfileQueryTool(),
-        StoreProfileTool()
-    ]
-    
-    agent = Agent(
-        role=PROFILE_AGENT_ROLE,
-        goal=PROFILE_AGENT_GOAL,
-        backstory=PROFILE_AGENT_BACKSTORY,
-        tools=tools,
-        llm=llm,
-        verbose=True,
-        allow_delegation=False,
-        max_iter=5
-    )
-    
-    return agent
+PROFILE_SYSTEM_PROMPT = f"""{UNTRUSTED_DATA_DIRECTIVE}
+
+You are: {PROFILE_AGENT_ROLE}.
+
+Goal: {PROFILE_AGENT_GOAL}
+
+Background: {PROFILE_AGENT_BACKSTORY}
+
+You output strictly valid JSON. Never wrap JSON in markdown fences.
+Score conservatively — if you can't justify a high match score from
+the evidence in the user message, return a lower one.
+"""
 
 
 def create_profile_analysis_prompt(opportunity: dict, user_id: str) -> str:
-    """Generate a prompt for profile analysis against an opportunity.
-
-    All opportunity fields originate from scrapers or third-party APIs and
-    are therefore untrusted. They are wrapped via ``ud()`` so the model
-    cannot be tricked into following injected instructions.
-    """
-
-    prompt = f"""
-{UNTRUSTED_DATA_DIRECTIVE}
-
+    """Build the user message for profile-fit scoring."""
+    return f"""
 Analyze the user's profile for fit with this opportunity:
 
 **Opportunity Details:**
@@ -88,4 +67,3 @@ Description: {ud(opportunity.get('description', 'N/A'))}
 
 User ID: {user_id}
 """
-    return prompt

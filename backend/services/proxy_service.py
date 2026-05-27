@@ -112,15 +112,21 @@ class ProxyService:
     # Internal strategies
     # ------------------------------------------------------------------
     async def _scrape_direct(self, url: str) -> Optional[Dict]:
-        """Direct scraping without proxy."""
-        try:
-            from tools.linkedin_tools import LinkedInProfileTool
-            tool = LinkedInProfileTool()
-            result = tool._run(url)
-            return {"raw": result} if result else None
-        except Exception as e:
-            logger.warning(f"Direct LinkedIn scrape failed: {e}")
-            return None
+        """Direct scraping without proxy.
+
+        Phase-2: the legacy CrewAI ``LinkedInProfileTool`` was removed
+        along with the rest of ``tools/``. Direct LinkedIn scraping is
+        opt-in and intentionally limited — most paths should use the
+        Proxycurl integration path below (``_scrape_with_proxy``) since
+        unauthenticated LinkedIn requests are aggressively rate-limited.
+        Returns ``None`` so callers fall through to the proxy strategy.
+        """
+        logger.info(
+            "Direct LinkedIn scrape requested for %s — no direct scraper "
+            "is wired in this build; falling through to proxy strategy.",
+            url,
+        )
+        return None
 
     async def _scrape_with_proxy(
         self, url: str, proxy_config: Dict[str, str]

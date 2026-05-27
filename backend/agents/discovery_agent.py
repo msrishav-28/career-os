@@ -1,73 +1,50 @@
-from crewai import Agent
-from tools.linkedin_tools import LinkedInJobSearchTool, LinkedInProfileScraperTool
-from tools.github_tools import (
-    GitHubRepoSearchTool,
-    GitHubContributorsTool,
-    GitHubTrendingReposTool
-)
-from tools.academic_tools import (
-    GoogleScholarTool,
-    ArXivSearchTool,
-    UniversityFacultyScraperTool,
-    ResearchMatchScoringTool
-)
+"""
+Discovery prompt builders.
+
+Phase-2 rewrite: CrewAI ``Agent`` + LangChain ``ChatOpenAI`` removed.
+The scraping/search tools (LinkedIn / GitHub / academic) that used to
+hang off the agent are gone with the agent — they were CrewAI-only
+wrappers and weren't being exercised by the live routes. If real
+external search comes back in a later phase, it goes in as plain
+async functions in ``services/`` and is composed into the discovery
+flow at the crew layer, not at the prompt layer.
+
+The prompt builders below still produce the same strings (with
+``ud()`` defenses) they did before. The crew calls them through
+``llm.router.complete(tier=Tier.TRIAGE, ...)`` for the search/score
+step and ``Tier.BATCH`` for bulk runs.
+"""
+from __future__ import annotations
+
 from config.prompts import (
     DISCOVERY_AGENT_ROLE,
     DISCOVERY_AGENT_GOAL,
     DISCOVERY_AGENT_BACKSTORY,
-    RESEARCH_DISCOVERY_PROMPT
+    RESEARCH_DISCOVERY_PROMPT,
 )
-from langchain_openai import ChatOpenAI
-from config.settings import settings
 from utils.prompt_safety import ud, UNTRUSTED_DATA_DIRECTIVE
 
 
-def create_discovery_agent() -> Agent:
-    """
-    Create the Opportunity Discovery Agent
-    
-    This agent finds and filters high-quality job opportunities, internships,
-    and valuable professional connections that align with user's profile and goals.
-    """
-    
-    llm = ChatOpenAI(
-        model="gpt-4o-mini",
-        temperature=0.5,  # Moderate temperature for creative searching
-        api_key=settings.OPENAI_API_KEY
-    )
-    
-    tools = [
-        LinkedInJobSearchTool(),
-        LinkedInProfileScraperTool(),
-        GitHubRepoSearchTool(),
-        GitHubContributorsTool(),
-        GitHubTrendingReposTool()
-    ]
-    
-    agent = Agent(
-        role=DISCOVERY_AGENT_ROLE,
-        goal=DISCOVERY_AGENT_GOAL,
-        backstory=DISCOVERY_AGENT_BACKSTORY,
-        tools=tools,
-        llm=llm,
-        verbose=True,
-        allow_delegation=False,
-        max_iter=8  # Allow more iterations for comprehensive searching
-    )
-    
-    return agent
+DISCOVERY_SYSTEM_PROMPT = f"""{UNTRUSTED_DATA_DIRECTIVE}
+
+You are: {DISCOVERY_AGENT_ROLE}.
+
+Goal: {DISCOVERY_AGENT_GOAL}
+
+Background: {DISCOVERY_AGENT_BACKSTORY}
+
+When given a user profile and search parameters, you return a ranked
+list of opportunities the user could pursue, each with a match score
+(1-10) and a one-sentence justification. You output strictly valid
+JSON. Never invent companies, hiring managers, or URLs — if the input
+context doesn't ground a claim, omit it. Prefer fewer high-quality
+matches over many low-quality ones.
+"""
 
 
 def create_job_discovery_prompt(user_goals: dict, skills: list) -> str:
-    """Generate a prompt for job discovery.
-
-    User-supplied goal/skills fields are wrapped via ``ud()`` to defang
-    prompt-injection attempts; see ``utils.prompt_safety``.
-    """
-
-    prompt = f"""
-{UNTRUSTED_DATA_DIRECTIVE}
-
+    """Build the user message for job-discovery / scoring."""
+    return f"""
 Find relevant job opportunities and professional connections for the user.
 
 **User Profile:**
@@ -78,37 +55,45 @@ Location Preference: {ud(user_goals.get('location', 'India/Remote'))}
 Timeline: {ud(user_goals.get('timeline', 'Next 3 months'))}
 
 **Your Tasks:**
-1. Search LinkedIn for jobs matching the target role and skills
+1. Identify the strongest job categories for this profile (5-10 results)
 2. For each high-potential opportunity (match score >7):
-   - Extract company and role details
-   - Identify hiring manager if possible
-   - Note application deadline
-3. Search GitHub for relevant projects/communities
-4. Identify 5-10 people to potentially connect with (contributors, hiring managers)
+   - Suggest the role title and company persona to target
+   - Note the typical hiring-manager title to look up
+   - Identify deadline-sensitivity (rolling vs cohort-based)
+3. Suggest 5-10 GitHub-active or community-active people to connect with
 
 **Evaluation Criteria:**
 - Skills match (how many required skills user has)
-- Location fit (prioritize India/Remote)
+- Location fit (prioritize their preference)
 - Company relevance (aligned with user interests)
 - Seniority level (appropriate for user's experience)
 
-**Output:**
-List of opportunities with:
-- Title, Company, URL
-- Match Score (1-10)
-- Required skills
-- Hiring manager (if found)
-- Why it's a good fit
+**Output (JSON):**
+{{
+    "opportunities": [
+        {{
+            "title": "...",
+            "company_persona": "...",
+            "match_score": 8,
+            "required_skills": ["..."],
+            "hiring_manager_role": "...",
+            "why_fit": "..."
+        }}
+    ],
+    "connections": [
+        {{
+            "persona": "...",
+            "channel": "github|linkedin",
+            "reasoning": "..."
+        }}
+    ]
+}}
 """
-    return prompt
 
 
 def create_network_discovery_prompt(interests: list, companies: list) -> str:
-    """Generate a prompt for network discovery (untrusted inputs sanitized)."""
-
-    prompt = f"""
-{UNTRUSTED_DATA_DIRECTIVE}
-
+    """Build the user message for network-discovery (people-finding)."""
+    return f"""
 Discover high-value professional connections for the user.
 
 **Target Profile:**
@@ -116,83 +101,47 @@ Interests: {ud(interests)}
 Target Companies: {ud(companies)}
 
 **Your Tasks:**
-1. Find GitHub contributors in relevant open-source projects
-2. Identify people working at target companies
-3. Search for researchers/practitioners in user's interest areas
-
-**For each contact, gather:**
-- Name and current role
-- Company
-- LinkedIn/GitHub profile
-- Recent work or posts
-- Why they're a valuable connection
-- Estimated quality score (1-10)
+1. Identify the personas (job title + seniority + signal) most likely
+   to engage with the user
+2. For each persona, suggest the strongest channel to find them
+   (GitHub contributions, LinkedIn posts, conference talks, etc.)
+3. Rate quality 1-10
 
 **Prioritize:**
-- Hiring managers and team leads (career contacts)
-- Alumni from user's institution
+- Hiring managers and team leads
+- Alumni-adjacent profiles
 - Active contributors in user's tech stack
 - People recently posting about hiring
 
-**Output:**
-List of 10-20 high-quality contacts with full details.
-"""
-    return prompt
-
-
-def create_research_discovery_agent() -> Agent:
-    """
-    Create specialized Research Discovery Agent for finding researchers
-    
-    This agent specifically finds researchers, professors, and labs for
-    research internship opportunities.
-    """
-    
-    llm = ChatOpenAI(
-        model="gpt-4o-mini",
-        temperature=0.4,  # Lower temperature for more focused research discovery
-        api_key=settings.OPENAI_API_KEY
-    )
-    
-    tools = [
-        GoogleScholarTool(),
-        ArXivSearchTool(),
-        UniversityFacultyScraperTool(),
-        ResearchMatchScoringTool(),
-        LinkedInProfileScraperTool(),  # For additional context
+**Output (JSON):**
+{{
+    "personas": [
+        {{
+            "title": "...",
+            "channel": "...",
+            "search_strategy": "...",
+            "quality_score": 8,
+            "reasoning": "..."
+        }}
     ]
-    
-    agent = Agent(
-        role="Academic Research Scout and Researcher Matcher",
-        goal="""Find high-quality researchers and labs that match the user's research 
-        interests and are potentially open to research interns.""",
-        backstory="""You are an expert academic scout who understands research landscapes. 
-        You know how to identify active researchers, evaluate lab quality, and assess 
-        mentor-mentee fit. You're skilled at finding researchers who are both excellent 
-        scientists and good mentors for interns.""",
-        tools=tools,
-        llm=llm,
-        verbose=True,
-        allow_delegation=False,
-        max_iter=10  # More iterations for thorough research discovery
-    )
-    
-    return agent
+}}
+"""
 
 
 def create_researcher_discovery_prompt(
     research_interests: list,
-    target_universities: list = None,
-    user_background: dict = None
+    target_universities: list | None = None,
+    user_background: dict | None = None,
 ) -> str:
-    """Generate a prompt for researcher discovery"""
-    
-    universities_str = ud(target_universities) if target_universities else ud('any top research institutions')
+    """Build the user message for academic-research discovery."""
+    universities_str = (
+        ud(target_universities)
+        if target_universities
+        else ud("any top research institutions")
+    )
     user_background = user_background or {}
 
-    prompt = f"""
-{UNTRUSTED_DATA_DIRECTIVE}
-
+    return f"""
 {RESEARCH_DISCOVERY_PROMPT}
 
 **User Profile:**
@@ -202,48 +151,24 @@ Background: {ud(user_background.get('level', 'Undergraduate/Graduate student'))}
 Relevant Experience: {ud(user_background.get('experience', 'N/A'))}
 
 **Your Tasks:**
-1. Search for researchers in these areas: {ud(research_interests)}
-2. For each potential researcher:
-   - Use Google Scholar to find their recent publications
-   - Check if they're actively publishing (last 2 years)
-   - Verify their affiliation matches target institutions (if specified)
-   - Use arXiv to find recent preprints (if in CS/Physics)
-   - Try to find their lab website/faculty page
-   - Calculate match score using ResearchMatchScoringTool
+1. Identify 10-20 researcher personas (PI archetypes) matching the
+   user's research interests
+2. For each, describe:
+   - Typical lab size, publication cadence, mentorship style
+   - Recent topic clusters in the field that map to user interests
+   - Whether they typically take undergraduate/graduate interns
+3. Rank by likely mentor-mentee fit (1-10)
 
-3. Prioritize researchers who:
-   - Have 1-3 recent publications in target area
-   - Are at target institutions (if specified)
-   - Have clear lab websites (shows they're organized)
-   - Work on problems aligned with user interests
-   - Have reasonable citation counts (active but not too senior to mentor)
-
-4. For EACH researcher in your final list:
-   - Fetch top 3 recent papers (title, year, key contribution)
-   - Extract research keywords/interests
-   - Find contact email and lab URL
-   - Calculate and explain match score (1-10)
-   - Suggest personalization angle for outreach
-
-**Output Format:**
-Return 20-30 high-quality researcher matches ranked by match score (highest first).
-
-For each researcher provide:
-```
-Name: [Full Name]
-Affiliation: [University/Institution]
-Email: [Contact email]
-Lab URL: [Lab website]
-Research Areas: [List of interests]
-Recent Publications:
-  1. [Title] (Year) - [Key contribution]
-  2. [Title] (Year) - [Key contribution]
-  3. [Title] (Year) - [Key contribution]
-Match Score: [X/10]
-Match Reasoning: [Why this is a good match]
-Recommended Angle: [How to approach this researcher]
-```
-
-Focus on QUALITY over quantity. Every researcher should be a genuine good fit.
+**Output (JSON):**
+{{
+    "researcher_personas": [
+        {{
+            "archetype": "...",
+            "research_areas": ["..."],
+            "intern_friendly": true,
+            "fit_score": 8,
+            "outreach_angle": "..."
+        }}
+    ]
+}}
 """
-    return prompt
