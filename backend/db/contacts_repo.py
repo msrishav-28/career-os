@@ -55,7 +55,18 @@ class ContactsRepository(BaseRepository):
         user_id: UUID,
         data: Dict[str, Any],
     ) -> Dict[str, Any]:
-        """Create a new contact."""
+        """
+        Create or upsert a contact.
+
+        Phase-4 idempotency: when a ``source_url`` is provided, an
+        ``ON CONFLICT (user_id, source_url) DO UPDATE`` upsert kicks in
+        (matching the partial-unique index added in Alembic migration
+        0006). Re-running the same discovery batch updates the row
+        instead of creating a duplicate.
+
+        Manual contact creation (no source_url) keeps the plain
+        ``INSERT`` path and may legitimately create multiple rows.
+        """
         data["user_id"] = str(user_id)
 
         # Serialize JSONB columns
@@ -63,11 +74,7 @@ class ContactsRepository(BaseRepository):
             if col in data and isinstance(data[col], (dict, list)):
                 data[col] = json.dumps(data[col])
 
-        # Handle list-to-ARRAY conversion for text[] columns
-        for col in ("tags", "research_areas"):
-            if col in data and isinstance(data[col], list):
-                # asyncpg handles Python lists as PostgreSQL arrays natively
-                pass
+        # text[] columns: asyncpg handles Python lists natively, no extra work.
 
         # Remove None values
         data = {k: v for k, v in data.items() if v is not None}
@@ -75,9 +82,29 @@ class ContactsRepository(BaseRepository):
         columns = ", ".join(data.keys())
         placeholders = ", ".join(f":{k}" for k in data.keys())
 
-        query = text(
-            f"INSERT INTO contacts ({columns}) VALUES ({placeholders}) RETURNING *"
-        )
+        # Use ON CONFLICT only when the conflict-target columns are
+        # populated; otherwise a NULL source_url tries to upsert
+        # against the partial index and fails.
+        source_url = data.get("source_url")
+        if source_url:
+            # Build a SET clause that updates every supplied column
+            # *except* the ones identifying the row.
+            updatable_cols = [c for c in data.keys() if c not in ("user_id", "source_url")]
+            set_clause = ", ".join(f"{c} = EXCLUDED.{c}" for c in updatable_cols)
+            conflict_action = (
+                f"ON CONFLICT (user_id, source_url) DO UPDATE SET {set_clause}"
+                if updatable_cols
+                else "ON CONFLICT (user_id, source_url) DO NOTHING"
+            )
+            query = text(
+                f"INSERT INTO contacts ({columns}) VALUES ({placeholders}) "
+                f"{conflict_action} RETURNING *"
+            )
+        else:
+            query = text(
+                f"INSERT INTO contacts ({columns}) VALUES ({placeholders}) RETURNING *"
+            )
+
         result = await session.execute(query, data)
         row = result.mappings().first()
         return dict(row) if row else data

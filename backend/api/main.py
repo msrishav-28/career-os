@@ -57,13 +57,61 @@ logger = logging.getLogger("careeros.api")
 # ---------------------------------------------------------------------------
 # Sentry
 # ---------------------------------------------------------------------------
+# Phase-4 hardening: events are scrubbed before send so we never ship
+# Authorization headers, cookies, JWTs, or auth/account request bodies
+# to Sentry. send_default_pii=False already disables Sentry's own PII
+# auto-capture; before_send catches everything that flows in via
+# capture_exception/capture_message paths.
+_SENSITIVE_HEADER_NAMES = {
+    "authorization",
+    "cookie",
+    "set-cookie",
+    "x-csrf-token",
+    "x-supabase-auth",
+}
+_SENSITIVE_PATH_PREFIXES = (
+    "/auth/",
+    "/api/account/sessions",
+    "/api/profile/store",
+    "/api/onboarding/resume",
+)
+
+
+def _scrub_event(event, _hint):
+    """Sentry before_send hook — remove sensitive request data."""
+    request = (event or {}).get("request") or {}
+    # Scrub headers
+    headers = request.get("headers")
+    if isinstance(headers, dict):
+        for name in list(headers.keys()):
+            if name.lower() in _SENSITIVE_HEADER_NAMES:
+                headers[name] = "[scrubbed]"
+    # Scrub query strings (they're URL-visible and may carry tokens)
+    if "query_string" in request:
+        request["query_string"] = ""
+    # Drop bodies for auth/account/sensitive paths
+    url = request.get("url", "")
+    if any(url and prefix in url for prefix in _SENSITIVE_PATH_PREFIXES):
+        request.pop("data", None)
+        request.pop("json", None)
+    # Drop ``user.ip_address`` — we don't need IPs in error reports
+    user = (event or {}).get("user") or {}
+    user.pop("ip_address", None)
+    return event
+
+
 if settings.SENTRY_DSN and sentry_sdk is not None:
     sentry_sdk.init(
         dsn=settings.SENTRY_DSN,
         environment=settings.ENVIRONMENT,
         release=settings.SENTRY_RELEASE,
-        # Scrub potentially sensitive fields out of events before send.
+        # Sentry's own auto-PII capture is OFF.
         send_default_pii=False,
+        # Anything we explicitly capture goes through this hook too.
+        before_send=_scrub_event,
+        # Don't capture local breadcrumb logs above WARNING from our own
+        # rate-limit / DB layers (they're already in app logs).
+        max_breadcrumbs=50,
     )
 
 

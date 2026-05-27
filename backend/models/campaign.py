@@ -1,5 +1,5 @@
 from pydantic import BaseModel, UUID4
-from typing import Optional, Dict
+from typing import Any, Dict, Optional
 from datetime import datetime
 from enum import Enum
 
@@ -29,7 +29,7 @@ class Campaign(BaseModel):
     campaign_type: CampaignType
     target_persona: Optional[str] = None  # "ML hiring managers", "students", etc.
     status: CampaignStatus = CampaignStatus.ACTIVE
-    metadata: Dict = {}
+    metadata: Dict[str, Any] = {}
     created_at: Optional[datetime] = None
     
     # Campaign settings
@@ -50,7 +50,7 @@ class CampaignCreate(BaseModel):
     name: str
     campaign_type: CampaignType
     target_persona: Optional[str] = None
-    metadata: Dict = {}
+    metadata: Dict[str, Any] = {}
     daily_outreach_limit: int = 10
     min_personalization_score: int = 70
 

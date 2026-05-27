@@ -1,5 +1,5 @@
 from pydantic import BaseModel, UUID4
-from typing import List, Optional, Dict
+from typing import Any, Dict, List, Optional
 from datetime import datetime
 from enum import Enum
 
@@ -45,7 +45,7 @@ class Message(BaseModel):
     replied_at: Optional[datetime] = None
     reply_content: Optional[str] = None
     sentiment: Optional[Sentiment] = None
-    metadata: Dict = {}
+    metadata: Dict[str, Any] = {}
     created_at: Optional[datetime] = None
     
     class Config:
@@ -73,7 +73,7 @@ class MessageUpdate(BaseModel):
 class MessageDraft(BaseModel):
     """Message draft with multiple versions"""
     contact_name: str
-    contact_info: Dict
-    drafts: List[Dict[str, any]]  # Multiple versions with scores
+    contact_info: Dict[str, Any]
+    drafts: List[Dict[str, Any]]  # Multiple versions with scores
     recommended_draft_index: int
     reasoning: str

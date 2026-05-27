@@ -1,5 +1,5 @@
 from pydantic import BaseModel, UUID4, HttpUrl
-from typing import Optional, List, Dict
+from typing import Any, Dict, List, Optional
 from datetime import datetime
 from enum import Enum
 
@@ -41,7 +41,7 @@ class Opportunity(BaseModel):
     source: Optional[str] = None  # "linkedin_scrape", "manual_add", etc.
     discovered_at: Optional[datetime] = None
     deadline: Optional[datetime] = None
-    metadata: Dict = {}
+    metadata: Dict[str, Any] = {}
     hiring_manager: Optional[Dict] = None  # {name, linkedin, email}
     
     class Config:
@@ -58,7 +58,7 @@ class OpportunityCreate(BaseModel):
     requirements: List[str] = []
     source: Optional[str] = None
     deadline: Optional[datetime] = None
-    metadata: Dict = {}
+    metadata: Dict[str, Any] = {}
 
 
 class OpportunityUpdate(BaseModel):

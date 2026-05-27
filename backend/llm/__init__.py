@@ -12,6 +12,6 @@ Importing ``from llm import router, budget, cost`` is the supported
 surface. Direct provider SDK calls outside this layer are discouraged —
 they bypass cost tracking and budget enforcement.
 """
-from llm import budget, cost, router  # noqa: F401
+from llm import budget, cost, ledger, router  # noqa: F401
 
-__all__ = ["budget", "cost", "router"]
+__all__ = ["budget", "cost", "ledger", "router"]

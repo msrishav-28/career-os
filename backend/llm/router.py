@@ -66,7 +66,7 @@ import openai
 from openai import AsyncOpenAI
 
 from config.settings import settings
-from llm import budget
+from llm import budget, ledger
 from llm.cost import compute_cost
 
 
@@ -389,6 +389,8 @@ async def complete(
         BudgetExceeded: User has hit their daily $ cap.
         RuntimeError: Both Anthropic and OpenAI failed.
     """
+    import time
+
     # --- Pre-flight budget check (conservative estimate) ---
     est_in = _estimate_input_tokens(cached_system, messages)
     est_cost = _estimate_call_cost(tier, est_in, max_tokens)
@@ -396,6 +398,8 @@ async def complete(
 
     primary_model = _ROUTING[tier][Provider.ANTHROPIC]
     fallback_model = _ROUTING[tier][Provider.OPENAI]
+
+    started = time.perf_counter()
 
     # --- Primary: Anthropic ---
     try:
@@ -421,8 +425,25 @@ async def complete(
             temperature=temperature,
         )
 
+    latency_ms = int((time.perf_counter() - started) * 1000)
+
     # --- Post-call charge with actual cost ---
     budget.record_actual(user_id, reply.cost_usd)
+
+    # --- Persist to the ledger (best-effort; never raises) ---
+    ledger.record_call(
+        user_id=user_id,
+        provider=reply.provider.value,
+        tier=tier.value,
+        model=reply.model,
+        input_tokens=reply.usage.input_tokens,
+        cached_input_tokens=reply.usage.cached_input_tokens,
+        cache_write_tokens=reply.usage.cache_write_tokens,
+        output_tokens=reply.usage.output_tokens,
+        cost_usd=reply.cost_usd,
+        latency_ms=latency_ms,
+    )
+
     return reply
 
 

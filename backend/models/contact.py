@@ -1,5 +1,5 @@
 from pydantic import BaseModel, UUID4, HttpUrl
-from typing import Optional, List, Dict
+from typing import Any, Dict, List, Optional
 from datetime import datetime
 from enum import Enum
 
@@ -37,13 +37,13 @@ class Contact(BaseModel):
     title: Optional[str] = None
     lab_url: Optional[HttpUrl] = None  # For researchers: lab website
     research_areas: List[str] = []  # For researchers: research interests
-    publications: List[Dict] = []  # For researchers: recent publications
+    publications: List[Dict[str, Any]] = []  # For researchers: recent publications
     tags: List[str] = []
     source: Optional[str] = None  # "linkedin_search", "github_contributor", etc.
     contact_type: ContactType = ContactType.CAREER
     status: ContactStatus = ContactStatus.DISCOVERED
     quality_score: int = 5  # 1-10
-    metadata: Dict = {}  # Flexible additional data
+    metadata: Dict[str, Any] = {}  # Flexible additional data
     created_at: Optional[datetime] = None
     last_contacted_at: Optional[datetime] = None
     
@@ -62,12 +62,12 @@ class ContactCreate(BaseModel):
     title: Optional[str] = None
     lab_url: Optional[HttpUrl] = None
     research_areas: List[str] = []
-    publications: List[Dict] = []
+    publications: List[Dict[str, Any]] = []
     tags: List[str] = []
     source: Optional[str] = None
     contact_type: ContactType = ContactType.CAREER
     quality_score: int = 5
-    metadata: Dict = {}
+    metadata: Dict[str, Any] = {}
 
 
 class ContactUpdate(BaseModel):

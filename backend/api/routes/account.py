@@ -26,6 +26,8 @@ from supabase import Client, create_client
 
 from auth import CurrentUser, get_current_user
 from config.settings import settings
+from llm import budget as llm_budget
+from llm import ledger as llm_ledger
 
 
 logger = logging.getLogger("careeros.account")
@@ -166,6 +168,42 @@ async def revoke_session(
         raise HTTPException(status_code=502, detail="Failed to revoke session")
 
     return {"revoked": True}
+
+
+@router.get("/usage")
+async def get_usage(
+    current_user: CurrentUser = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """
+    Return today / 7-day / 30-day LLM spend for the caller.
+
+    Backs a small "spend so far today" widget in the dashboard so the
+    user can see they're not silently being run over by surprise
+    costs. The budget cap and remaining headroom are surfaced too.
+    """
+    summary = llm_ledger.get_usage_summary(current_user["id"])
+    budget_status = llm_budget.get_status(current_user["id"])
+
+    def _w(w: Any) -> Dict[str, Any]:
+        return {
+            "cost_usd": round(w.cost_usd, 6),
+            "input_tokens": w.input_tokens,
+            "cached_input_tokens": w.cached_input_tokens,
+            "output_tokens": w.output_tokens,
+            "call_count": w.call_count,
+        }
+
+    return {
+        "today": _w(summary.today),
+        "last_7d": _w(summary.last_7d),
+        "last_30d": _w(summary.last_30d),
+        "by_tier_today": {k: round(v, 6) for k, v in summary.by_tier_today.items()},
+        "budget": {
+            "cap_usd": round(budget_status.cap_usd, 4),
+            "spent_today_usd": round(budget_status.spent_usd, 6),
+            "remaining_usd": round(budget_status.remaining_usd, 6),
+        },
+    }
 
 
 @router.delete("/sessions")
