@@ -7,23 +7,7 @@
 
 ## Auth model
 
-Every endpoint except `/`, `/health`, and `/auth/callback` (frontend
-route, not backend) requires a Supabase session.
-
-- **Bearer token** in `Authorization: Bearer <jwt>` header
-- **OR** Supabase SSR cookies (`sb-access-token`, or
-  `sb-<project-ref>-auth-token` JSON-encoded format from
-  `@supabase/ssr`)
-
-The frontend's axios client reads the access token via
-`supabase.auth.getSession()` and attaches it on every request; you
-shouldn't need to touch this directly.
-
-There is **no** `/auth/login` or `/auth/register` endpoint on the
-backend. Authentication is delegated to Supabase — call
-`supabase.auth.signInWithOAuth({provider:'google'})` or
-`supabase.auth.signInWithPassword({email, password})` directly from
-the frontend.
+Protected endpoints accept the installer's local owner bearer token, or a verified Supabase session whose user ID matches the configured owner. If no owner has been configured, the backend blocks access. The existing browser interface uses Supabase sign-in. See [the personal installation guide](../GETTING_STARTED.md) for local credentials.
 
 ### Error responses
 
@@ -228,3 +212,7 @@ shape on this page. Import `Contact`, `Message`, `Opportunity`,
 `Campaign`, `DashboardSummary`, `SessionInfo`, etc. directly — they
 mirror the Pydantic models on the backend so frontend and backend
 can't drift in opposite directions.
+
+## Personal installations
+
+Protected routes require the configured owner's bearer credential or a verified Supabase session for that owner. See the personal setup guide for the four network import, recommendation and feedback endpoints. The current OpenAPI console is served at `/docs` on the installed backend.

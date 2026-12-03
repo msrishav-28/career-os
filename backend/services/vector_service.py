@@ -59,7 +59,9 @@ def _get_openai_client():
         # don't have to install/configure openai.
         from openai import OpenAI
 
-        _openai_client = OpenAI(api_key=settings.OPENAI_API_KEY or "sk-missing")
+        if not settings.OPENAI_API_KEY:
+            raise ValueError("Set your own OPENAI_API_KEY for cloud embeddings")
+        _openai_client = OpenAI(api_key=settings.OPENAI_API_KEY)
     return _openai_client
 
 

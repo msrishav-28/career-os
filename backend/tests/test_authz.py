@@ -57,14 +57,22 @@ def client_as_user_b():
     """TestClient where the auth dependency always returns USER_B."""
     from api.main import app
     from auth.dependencies import get_current_user
+    from db.session import open_db_session
 
     async def override():
         return USER_B
 
+    # These route tests stub each repository call. Keep the authenticated
+    # session dependency active while isolating its SQL from a live server.
+    async def session_override():
+        yield AsyncMock()
+
+    app.dependency_overrides[open_db_session] = session_override
     app.dependency_overrides[get_current_user] = override
     try:
         yield TestClient(app)
     finally:
+        app.dependency_overrides.pop(open_db_session, None)
         app.dependency_overrides.pop(get_current_user, None)
 
 

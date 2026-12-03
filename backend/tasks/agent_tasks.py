@@ -27,7 +27,7 @@ def generate_outreach_async(user_id: str, contact_id: str, context: str):
                     return {"error": "Contact not found"}
 
                 crew = OutreachCrew(user_id)
-                result = crew.generate_outreach(contact, context)
+                result = await asyncio.to_thread(crew.generate_outreach, contact, context)
 
                 return {"result": result, "contact_id": contact_id}
 
@@ -90,7 +90,7 @@ def auto_followup_generation(user_id: str, message_id: str):
                 crew = OutreachCrew(user_id)
                 context = f"Follow-up to previous message about {original_msg.get('subject', 'our conversation')}"
             
-                result = crew.generate_outreach(contact, context)
+                result = await asyncio.to_thread(crew.generate_outreach, contact, context)
             
                 if result and contact:
                     await messages_repo.create(

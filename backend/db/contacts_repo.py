@@ -59,7 +59,7 @@ class ContactsRepository(BaseRepository):
         Create or upsert a contact.
 
         Phase-4 idempotency: when a ``source_url`` is provided, an
-        ``ON CONFLICT (user_id, source_url) DO UPDATE`` upsert kicks in
+        ``ON CONFLICT (user_id, source_url) WHERE source_url IS NOT NULL AND source_url <> '' DO UPDATE`` upsert kicks in
         (matching the partial-unique index added in Alembic migration
         0006). Re-running the same discovery batch updates the row
         instead of creating a duplicate.
@@ -92,9 +92,9 @@ class ContactsRepository(BaseRepository):
             updatable_cols = [c for c in data.keys() if c not in ("user_id", "source_url")]
             set_clause = ", ".join(f"{c} = EXCLUDED.{c}" for c in updatable_cols)
             conflict_action = (
-                f"ON CONFLICT (user_id, source_url) DO UPDATE SET {set_clause}"
+                f"ON CONFLICT (user_id, source_url) WHERE source_url IS NOT NULL AND source_url <> '' DO UPDATE SET {set_clause}"
                 if updatable_cols
-                else "ON CONFLICT (user_id, source_url) DO NOTHING"
+                else "ON CONFLICT (user_id, source_url) WHERE source_url IS NOT NULL AND source_url <> '' DO NOTHING"
             )
             query = text(
                 f"INSERT INTO contacts ({columns}) VALUES ({placeholders}) "

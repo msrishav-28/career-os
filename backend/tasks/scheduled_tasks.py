@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 import json
 import uuid
 
+from config.settings import settings
 from db import contacts_repo, insights_repo, messages_repo, activity_repo
 from db.session import get_sessionmaker
 import logging
@@ -21,7 +22,7 @@ def discover_opportunities_task():
     try:
         # Get all active users
         # In production, query from database
-        user_ids = ["demo-user"]  # Placeholder
+        user_ids = [str(settings.OWNER_USER_ID)] if settings.OWNER_USER_ID else []
         
         results = []
         for user_id in user_ids:
@@ -60,7 +61,7 @@ def check_followups_task():
     try:
         async def run_check():
             results = []
-            user_ids = ["demo-user"]
+            user_ids = [str(settings.OWNER_USER_ID)] if settings.OWNER_USER_ID else []
             sessionmaker = get_sessionmaker()
             
             for user_id in user_ids:
@@ -120,91 +121,14 @@ def check_followups_task():
 @celery_app.task(name='tasks.scheduled_tasks.send_approved_messages_task')
 def send_approved_messages_task():
     """Send messages that have been approved, with human-like timing"""
-    try:
-        from api.routes.system import is_system_paused
-
-        async def run_send():
-            results = []
-            # TODO(supabase-migration): replace the hardcoded user list
-            # with a query against auth.users once the Supabase migration
-            # lands. For now this iterates whatever ids are provided.
-            user_ids = ["demo-user"]
-            sessionmaker = get_sessionmaker()
-
-            for user_id in user_ids:
-                # Skip users that have paused their automation.
-                if is_system_paused(user_id):
-                    results.append({
-                        "user_id": user_id,
-                        "skipped": True,
-                        "reason": "user_paused",
-                    })
-                    continue
-
-                # Get approved messages
-                async with sessionmaker() as session:
-                    messages = await messages_repo.list(session, uuid.UUID(user_id), status="approved", limit=50)
-                
-                sent_count = 0
-                for msg in messages:
-                    # Check rate limits
-                    platform = msg.get('platform')
-                    action_type = f"{platform}_sent"
-                    
-                    if platform == 'linkedin':
-                        limit = 15
-                    elif platform == 'email':
-                        limit = 50
-                    else:
-                        limit = 20
-                    
-                    allowed, count = redis_service.check_rate_limit(
-                        user_id,
-                        action_type,
-                        limit
-                    )
-                    
-                    if not allowed:
-                        continue
-                    
-                    # Update message status to sent
-                    async with sessionmaker() as session:
-                        await messages_repo.mark_sent_if_approved(session, msg["id"], datetime.utcnow())
-                    
-                    # Log activity
-                    async with sessionmaker() as session:
-                        await activity_repo.log(
-                            session,
-                            uuid.UUID(user_id),
-                            action_type="message_sent",
-                            platform=platform,
-                            metadata={"message_id": str(msg["id"])},
-                        )
-                    
-                    sent_count += 1
-                
-                results.append({
-                    "user_id": user_id,
-                    "messages_sent": sent_count
-                })
-            
-            return results
-        
-        results = asyncio.run(run_send())
-        
-        return {"task": "send_approved_messages", "results": results}
-    
-    except Exception as e:
-        logger.exception("send_approved_messages_task failed")
-        return {"task": "send_approved_messages", "error": str(e), "status": "failed"}
-
+    return {"status": "disabled", "reason": "No message delivery transport is configured."}
 
 @celery_app.task(name='tasks.scheduled_tasks.curate_content_task')
 def curate_content_task():
     """Daily content curation from social feeds"""
     try:
         results = []
-        user_ids = ["demo-user"]
+        user_ids = [str(settings.OWNER_USER_ID)] if settings.OWNER_USER_ID else []
         
         for user_id in user_ids:
             # This would integrate with Twitter/LinkedIn APIs
@@ -237,7 +161,7 @@ def generate_weekly_report_task():
     try:
         async def run_report():
             results = []
-            user_ids = ["demo-user"]
+            user_ids = [str(settings.OWNER_USER_ID)] if settings.OWNER_USER_ID else []
             sessionmaker = get_sessionmaker()
             
             for user_id in user_ids:
@@ -307,7 +231,7 @@ def analyze_responses_task():
     try:
         async def run_analysis():
             results = []
-            user_ids = ["demo-user"]
+            user_ids = [str(settings.OWNER_USER_ID)] if settings.OWNER_USER_ID else []
             sessionmaker = get_sessionmaker()
             
             for user_id in user_ids:

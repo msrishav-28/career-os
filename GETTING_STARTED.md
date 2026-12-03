@@ -1,133 +1,31 @@
-# Getting started
+# Run CareerOS for one person
 
-End-to-end local-dev setup for CareerOS. You'll need ~10 minutes and
-free-tier accounts on Supabase, Anthropic, and OpenAI.
+## New installation
 
-## Prerequisites
+1. From the repository root run `python backend/scripts/init_personal.py`. It creates a private root `.env` with a random owner ID, API token, and database password. Running it again preserves the file. Back it up with your database.
+2. Run `docker compose up -d --build backend`. This applies the migrations, provisions the owner, and starts the API. The database persists in a Compose volume. Only the API publishes a port, bound to loopback.
+3. Open [the API console](http://127.0.0.1:8000/docs), choose **Authorize**, and enter the value of `OWNER_API_TOKEN`. API clients use the same value as a bearer token.
 
-| Tool | Why |
-| --- | --- |
-| Docker + Docker Compose | Everything except the LLM providers runs in containers. |
-| Node 20+ | Only if you want `npm run dev` outside Docker for hot reload. |
-| Python 3.11+ | Same — only needed for running `pytest` or `alembic` locally. |
-| A Supabase project | Auth, Postgres, Storage. Free tier. |
-| An Anthropic API key | Primary LLM provider (Claude Haiku + Sonnet). |
-| An OpenAI API key | Embeddings + fallback chat. |
+## Import a network
 
-## 1. Create the Supabase project
+In the console, open **POST /api/network/import**. Upload your LinkedIn Connections CSV in `connections` and enter a goal such as `{"target_roles":["Robotics engineer"],"focus_topics":["robot perception"]}`. When goals are omitted, the importer uses the owner's saved onboarding roles and companies. Each CSV can be up to 8 MiB. The importer accepts up to 10,000 connections per request.
 
-1. Go to <https://supabase.com> → **New project**.
-2. **Authentication → Providers → Google**: enable Google OAuth. Add
-   these redirect URLs:
-   ```
-   http://localhost:3000/auth/callback
-   ```
-   (Add your production URL later when you deploy.)
-3. **Project Settings → API**: copy `Project URL`, `anon` key,
-   `service_role` key.
-4. **Project Settings → API → JWT Settings**: copy the JWT secret.
+Use **GET /api/network/recommendations** to see the CRM contact ID, person key, scores and explanation. Filter by PRIORITIZE, REENGAGE, WATCH, DEPRIORITIZE_REVIEW or INSUFFICIENT_DATA. Use limit and offset for larger exports. For each result, **GET /api/contacts/{contact_id}** opens the same CRM record.
 
-## 2. Clone and configure
+Add context on a subsequent import by supplying an enrichment CSV with the returned `person_key`. Supported fields include headline, role, company, topics_text, relationship_strength, and last_meaningful_interaction_at. For example, a known strength of 5 and a past interaction date can distinguish a dormant relationship from a new contact. Existing nonblank export fields take priority. Use **POST /api/network/recommendations/{contact_id}/feedback** to record an action such as `{"action":"reached_out","notes":"Discussed the robotics role"}`. Review your decisions with **GET /api/network/feedback**.
 
-```bash
-git clone https://github.com/msrishav-28/career-os.git
-cd career-os
+Reimporting the same LinkedIn profile URL preserves its CRM ID, status and feedback. Without a profile URL the fallback key depends on name, role, headline and company, so changes to those fields can create a new record. An import updates the included people. Omitted contacts remain in your CRM. Raw uploads are temporary. Imported fields, scores and feedback remain in your database.
 
-cp backend/.env.example backend/.env
-cp frontend/.env.example frontend/.env.local
-```
+## Optional features and costs
 
-Fill in `backend/.env`:
+The default network ranker uses local TF-IDF text similarity, profile completeness, target ecosystems and relationship context. To use local sentence embeddings, put a downloaded Sentence Transformers model in `backend/local-models/model/`, set `LOCAL_SEMANTIC=true` and `NETWORK_RECOMMENDATION_EMBEDDING_MODEL=/app/local-models/model` in the root `.env`, and rebuild the backend. That model loads from local files.
 
-```dotenv
-# Supabase (from step 1)
-SUPABASE_URL=https://<your-ref>.supabase.co
-SUPABASE_ANON_KEY=eyJhbGciOiJ...
-SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOiJ...
-SUPABASE_JWT_SECRET=<the JWT secret>
+Cloud drafting and vector-profile features require the installer's provider keys. Put your own `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY` in the root configuration for the features you use. Anthropic handles primary drafts. OpenAI handles fallback and cloud profile embeddings. These features can send selected text to the provider and incur charges on your account. Core networking uses neither provider. Hosting and hardware are the installer's responsibility.
 
-# Postgres — for local dev use the bundled compose Postgres.
-# When you switch to the real Supabase Postgres, use the pooled URL from
-# the Supabase project (postgres + asyncpg dialect).
-DATABASE_URL=postgresql+asyncpg://postgres:postgres@postgres:5432/careeros
+Start the optional on-demand worker with `docker compose --profile automation up -d celery-worker`. The default setup has no scheduler. The existing optional browser UI uses Supabase sign-in. Network review is available through the API console.
 
-# Redis — bundled Redis in compose; use Upstash URL in prod.
-REDIS_URL=redis://redis:6379/0
+## Existing installations
 
-# LLM
-ANTHROPIC_API_KEY=sk-ant-...
-OPENAI_API_KEY=sk-...
+Back up the database and root configuration. Set `OWNER_USER_ID` to the UUID of the existing Supabase user whose records you want to keep using. Preserve the current database credentials, URL, and volume. The fresh-install image uses PostgreSQL 16. Check the existing server major version before changing images. For a different major version, keep the existing server or restore a verified backup into a fresh volume. For an existing local volume set `POSTGRES_PASSWORD` to its existing password. Set a random `OWNER_API_TOKEN` for local API access, or retain your configured Supabase JWT verifier for the same owner. Other identities lose API access. Their records are retained.
 
-# Required in production; harmless in dev
-SECRET_KEY=<generate with: python -c 'import secrets; print(secrets.token_urlsafe(48))'>
-ENVIRONMENT=development
-ALLOWED_ORIGINS=http://localhost:3000
-ADMIN_EMAILS=you@example.com
-```
-
-Fill in `frontend/.env.local`:
-
-```dotenv
-NEXT_PUBLIC_API_URL=http://localhost:8000
-NEXT_PUBLIC_SUPABASE_URL=https://<your-ref>.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJ...
-```
-
-## 3. Bring up the stack
-
-```bash
-docker-compose up --build
-```
-
-This brings up:
-
-| Service | Port | Notes |
-| --- | --- | --- |
-| `postgres` | 5432 | `ankane/pgvector:v0.5.1` — pgvector + uuid-ossp preinstalled. |
-| `redis` | 6379 | Celery broker + rate-limit windows. |
-| `backend` | 8000 | FastAPI. Runs `alembic upgrade head` then `uvicorn` on boot. |
-| `celery-worker` | — | Discovery + outreach pipeline. |
-| `celery-beat` | — | Periodic schedule (every 6h discovery, hourly send window, etc.). |
-| `frontend` | 3000 | Next.js 14 in dev mode. |
-
-Wait for the backend container to log `Application startup complete`,
-then open:
-
-- Frontend → <http://localhost:3000>
-- API docs → <http://localhost:8000/docs>
-- Health → <http://localhost:8000/health>
-
-## 4. Sign in
-
-Hit <http://localhost:3000> — the middleware redirects unauthenticated
-requests to `/login`. You can sign in via Google (recommended) or
-email/password. New email/password accounts get a confirmation email
-from Supabase; click the link to land on `/onboarding`.
-
-## 5. (Optional) Run things outside Docker
-
-You can run the backend and frontend on the host while keeping
-Postgres + Redis in compose:
-
-```bash
-docker-compose up postgres redis
-cd backend && alembic upgrade head && uvicorn api.main:app --reload --port 8000
-cd frontend && npm install && npm run dev
-```
-
-## Troubleshooting
-
-| Symptom | Fix |
-| --- | --- |
-| `alembic upgrade head` errors on `CREATE EXTENSION vector` | Make sure the Postgres image is `ankane/pgvector` (not vanilla `postgres:16`). |
-| Login redirects loop | Check the `redirectTo` URL in Supabase → Auth → URL Configuration matches `http://localhost:3000/auth/callback`. |
-| Backend 503 from `/api/account/sessions` | `SUPABASE_SERVICE_ROLE_KEY` not set. |
-| 401 on every request | Frontend's `NEXT_PUBLIC_SUPABASE_*` values don't match the backend's `SUPABASE_JWT_SECRET`. They must come from the same Supabase project. |
-| Frontend can't reach backend | Check `NEXT_PUBLIC_API_URL` — for compose it should be `http://localhost:8000`; inside containers the frontend talks to `http://backend:8000`. |
-
-## What's next
-
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system shape, request flow, RLS model.
-- [docs/API.md](docs/API.md) — every route the backend exposes.
-- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — Fly.io + Vercel + Supabase + Upstash deploy guide.
-- [docs/VISUAL_DNA.md](docs/VISUAL_DNA.md) — design system reference for any UI work.
+To run without Compose, execute `alembic upgrade head` and `python -m scripts.ensure_owner` from the backend directory before starting Uvicorn. If an old database has duplicate source URLs for the same owner, the unique-index migration stops for review. It does not delete contacts. Existing cloud deployments, identity-provider signup settings, and billing accounts remain under the operator's control.

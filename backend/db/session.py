@@ -1,23 +1,11 @@
-"""
-Database session management using async SQLAlchemy.
-
-Provides:
-- Async engine and session factory from DATABASE_URL
-- FastAPI dependency ``get_db_session`` for route handlers
-- ``get_sessionmaker`` for Celery tasks and scripts
-- ``set_session_user`` helper that pushes the authenticated user_id into
-  the Postgres session via ``set_config('request.jwt.claims', ...)`` so
-  RLS policies that read ``auth.uid()`` fire correctly when we run the
-  backend's queries with a Supabase service-role connection. Domain
-  routes that follow ``get_db_session_with_user`` get RLS enforcement
-  for free.
-"""
+"""Database transactions for public health checks, owner requests, and background jobs."""
 from __future__ import annotations
 
 import json
 from typing import AsyncGenerator, Optional
 
-from fastapi import Depends, Request
+from fastapi import Depends
+from auth import CurrentUser, get_current_user
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
@@ -57,7 +45,8 @@ _async_url = _normalize_db_url(settings.DATABASE_URL or "")
 
 engine = create_async_engine(
     _async_url,
-    echo=settings.ENVIRONMENT.lower() == "development",
+    echo=False,
+    hide_parameters=True,
     pool_size=20,
     max_overflow=10,
     pool_pre_ping=True,
@@ -100,20 +89,7 @@ async def set_session_user(session: AsyncSession, user_id: Optional[str]) -> Non
 # ---------------------------------------------------------------------------
 # FastAPI dependencies
 # ---------------------------------------------------------------------------
-async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
-    """
-    Yield an async database session for FastAPI route handlers.
-
-    Usage::
-
-        @router.get("/items")
-        async def list_items(session: AsyncSession = Depends(get_db_session)):
-            ...
-
-    Note: this session does NOT push the user_id into Postgres. Routes
-    that rely on RLS should depend on ``get_db_session_with_user``
-    instead, or call ``set_session_user`` themselves.
-    """
+async def open_db_session() -> AsyncGenerator[AsyncSession, None]:
     async with _async_session_factory() as session:
         try:
             yield session
@@ -121,34 +97,14 @@ async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
         except Exception:
             await session.rollback()
             raise
-        finally:
-            await session.close()
 
 
-async def get_db_session_with_user(
-    request: Request,
-) -> AsyncGenerator[AsyncSession, None]:
-    """
-    Like ``get_db_session`` but pushes ``request.state.user_id`` (set by
-    the auth dependency) into the Postgres session so RLS fires.
-
-    Routes that need RLS enforcement (i.e. anything once we enable RLS
-    on domain tables) should use this dependency.
-    """
-    user_id: Optional[str] = getattr(request.state, "user_id", None)
-    async with _async_session_factory() as session:
-        try:
-            await set_session_user(session, user_id)
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
-        finally:
-            await session.close()
+async def get_db_session(owner: CurrentUser = Depends(get_current_user),
+                         session: AsyncSession = Depends(open_db_session)) -> AsyncSession:
+    await set_session_user(session, owner["id"])
+    return session
 
 
-# ---------------------------------------------------------------------------
 # For Celery / scripts (non-FastAPI contexts)
 # ---------------------------------------------------------------------------
 def get_sessionmaker() -> async_sessionmaker[AsyncSession]:

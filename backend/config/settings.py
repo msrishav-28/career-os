@@ -8,13 +8,18 @@ OpenAI keys must be set or the process exits fast.
 """
 from pydantic_settings import BaseSettings
 from typing import Optional
+from uuid import UUID
+from pydantic import SecretStr
 from pydantic import field_validator
 
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
-    # ------------------------------------------------------------------
+    # Installation identity
+    OWNER_USER_ID: Optional[UUID] = None
+    OWNER_API_TOKEN: Optional[SecretStr] = None
+
     # LLM API keys
     # ------------------------------------------------------------------
     # OpenAI is still the embedding provider (text-embedding-3-small).

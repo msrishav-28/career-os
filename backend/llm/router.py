@@ -394,6 +394,8 @@ async def complete(
     # --- Pre-flight budget check (conservative estimate) ---
     est_in = _estimate_input_tokens(cached_system, messages)
     est_cost = _estimate_call_cost(tier, est_in, max_tokens)
+    if not settings.OWNER_USER_ID or str(settings.OWNER_USER_ID) != user_id:
+        raise PermissionError("Cloud calls require the configured owner")
     budget.check_before_call(user_id, est_cost)
 
     primary_model = _ROUTING[tier][Provider.ANTHROPIC]
@@ -470,6 +472,8 @@ async def embed(
     # Conservative pre-flight: assume ~25 tokens per item.
     est_tokens = max(1, sum(len(s) for s in inputs) // _CHARS_PER_TOKEN_APPROX)
     est_cost = compute_cost(model, input_tokens=est_tokens)
+    if not settings.OWNER_USER_ID or str(settings.OWNER_USER_ID) != user_id:
+        raise PermissionError("Cloud calls require the configured owner")
     budget.check_before_call(user_id, est_cost)
 
     client = _get_openai()
