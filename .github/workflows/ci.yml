@@ -130,7 +130,7 @@ jobs:
         run: |
           export OWNER_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
           python -m scripts.ensure_owner
-          python -m pytest -o addopts="" -q tests/test_personal_network.py tests/test_auth.py
+          python -m pytest -o addopts="" -q tests/test_personal_network.py tests/test_auth.py tests/test_authz.py
 
       - name: Run tests with coverage
         env:
