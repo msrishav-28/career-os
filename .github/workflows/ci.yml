@@ -28,12 +28,16 @@ jobs:
         with:
           # Gitleaks needs history to scan diff ranges.
           fetch-depth: 0
-      - name: Gitleaks scan
-        uses: gitleaks/gitleaks-action@v2
+      - name: Scan committed changes with Gitleaks
         env:
-          # GITLEAKS_LICENSE is optional for public repos; the action
-          # warns + continues without it.
-          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          range="$HEAD"
+          if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then range="$BASE..$HEAD"; fi
+          docker run --rm -v "$PWD:/repo:ro" \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+            ghcr.io/gitleaks/gitleaks:v8.24.3 git --redact --log-opts="$range" /repo
 
   test-backend:
     runs-on: ubuntu-latest
@@ -53,7 +57,7 @@ jobs:
       # Real Postgres + pgvector so any test that touches Alembic
       # migrations or the vector_embeddings table works in CI.
       postgres:
-        image: ankane/pgvector:v0.5.1
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_DB: careeros_test
           POSTGRES_USER: postgres
@@ -116,6 +120,17 @@ jobs:
         run: |
           cd backend
           alembic upgrade head
+
+      - name: Exercise the personal CRM and network import
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/careeros_test
+          OWNER_USER_ID: 00000000-0000-4000-8000-000000000001
+          CAREEROS_TEST_DATABASE: "1"
+        run: |
+          export OWNER_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          python -m scripts.ensure_owner
+          python -m pytest -o addopts="" -q tests/test_personal_network.py tests/test_auth.py
 
       - name: Run tests with coverage
         env:
