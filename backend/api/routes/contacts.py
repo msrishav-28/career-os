@@ -18,7 +18,7 @@ async def create_contact(
 ):
     """Create a new contact"""
     result = await contacts_repo.create(
-        session, uuid.UUID(current_user["id"]), contact.dict()
+        session, uuid.UUID(current_user["id"]), contact.model_dump(mode="json", exclude_none=True)
     )
     return result
 

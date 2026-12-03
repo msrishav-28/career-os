@@ -23,28 +23,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    # Before adding the unique index, collapse any existing duplicates
-    # so the index build doesn't fail on legacy data. Keep the oldest
-    # row per (user_id, source_url); merge any later inserts into the
-    # ``metadata`` of the surviving row.
-    op.execute(
-        """
-        WITH dupes AS (
-          SELECT id,
-                 user_id,
-                 source_url,
-                 ROW_NUMBER() OVER (
-                   PARTITION BY user_id, source_url
-                   ORDER BY created_at ASC, id ASC
-                 ) AS rn
-            FROM contacts
-           WHERE source_url IS NOT NULL AND source_url <> ''
-        )
-        DELETE FROM contacts
-         WHERE id IN (SELECT id FROM dupes WHERE rn > 1);
-        """
-    )
-
+    op.execute("ALTER TABLE contacts ADD COLUMN IF NOT EXISTS source_url TEXT")
     op.execute(
         """
         CREATE UNIQUE INDEX IF NOT EXISTS ux_contacts_user_source_url

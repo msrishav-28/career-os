@@ -77,3 +77,10 @@ build/
 *.pem
 *.key
 credentials.json
+
+# Local network and model data
+*.csv
+goals.json
+local-models/
+data/
+outputs/

@@ -1,3 +1,4 @@
+import asyncio
 from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends
 from models import OpportunityCreate, OpportunityUpdate, OpportunityStatus, OpportunityType
 from db import opportunities_repo
@@ -27,7 +28,7 @@ async def discover_opportunities(
         "location": location,
         "type": opportunity_type,
     }
-    result = crew.discover_opportunities(search_params)
+    result = await asyncio.to_thread(crew.discover_opportunities, search_params)
     return {"opportunities": result, "search_params": search_params}
 
 

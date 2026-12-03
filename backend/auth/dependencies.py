@@ -1,21 +1,9 @@
-"""
-FastAPI authentication dependencies — Supabase-only.
-
-Phase-3 cleanup: the transitional legacy-JWT fallback branch is gone
-along with ``auth/jwt.py`` and ``auth/routes.py``. The single source
-of identity is the Supabase session — verified by
-``auth/supabase.py`` against ``SUPABASE_JWT_SECRET``.
-
-Token resolution order (unchanged):
-  1. ``Authorization: Bearer <jwt>`` header
-  2. Supabase SSR session cookies (``sb-access-token``, or
-     ``sb-<project-ref>-auth-token`` written by ``@supabase/ssr``)
-
-Anything that doesn't verify as a Supabase JWT is rejected with 401.
-"""
+"""Authenticate the single owner of this installation."""
 from __future__ import annotations
 
 import json
+import hmac
+from config.settings import settings
 from typing import Any, Dict, Optional
 
 from fastapi import Depends, HTTPException, Request, status
@@ -70,28 +58,9 @@ async def get_current_user(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),
 ) -> CurrentUser:
-    """
-    Extract and validate the current user from the request.
-
-    On success, also stamps ``request.state.user_id`` so the
-    ``get_db_session_with_user`` dependency can push the id into the
-    Postgres session for RLS enforcement.
-
-    Raises:
-        HTTPException 401 if no valid token found, the token doesn't
-        verify against the Supabase JWT secret, or Supabase auth isn't
-        configured at all (treated as a misconfiguration that should
-        block the request, not silently allow it).
-    """
-    if not supabase_is_configured():
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "Authentication is not configured: SUPABASE_JWT_SECRET is unset. "
-                "Configure Supabase Auth before serving requests."
-            ),
-        )
-
+    owner = settings.OWNER_USER_ID
+    if owner is None:
+        raise HTTPException(503, "Set OWNER_USER_ID before using this installation")
     token = _extract_token(request, credentials)
     if not token:
         raise HTTPException(
@@ -99,6 +68,14 @@ async def get_current_user(
             detail="Missing authentication token",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+    if settings.OWNER_API_TOKEN and credentials and hmac.compare_digest(
+        credentials.credentials.encode(), settings.OWNER_API_TOKEN.get_secret_value().encode()
+    ):
+        request.state.user_id = str(owner)
+        return {"id": str(owner), "provider": "local", "email": "", "name": "Owner"}
+    if not supabase_is_configured():
+        raise HTTPException(401, "Invalid owner credential")
 
     try:
         payload = verify_supabase_token(token)
@@ -110,6 +87,8 @@ async def get_current_user(
         )
 
     user = extract_user_claims(payload)
+    if user["id"] != str(owner):
+        raise HTTPException(403, "This installation is restricted to its owner")
     # Cache the user id on request.state so DB session + audit logging
     # can use it without re-parsing the JWT.
     request.state.user_id = user["id"]

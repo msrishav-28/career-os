@@ -1,0 +1,17 @@
+CANONICAL_COLUMNS = [
+    "person_key",
+    "platform",
+    "name",
+    "profile_url",
+    "headline",
+    "role",
+    "company",
+    "location",
+    "about_text",
+    "topics_text",
+    "relationship_context",
+    "connected_on",
+    "last_meaningful_interaction_at",
+    "relationship_strength",
+    "active_recently",
+]

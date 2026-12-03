@@ -27,8 +27,10 @@ RUN apt-get update \
 
 # Install Python deps first so the layer caches independently of source.
 COPY requirements.txt .
+ARG LOCAL_SEMANTIC=false
 RUN pip install --no-cache-dir --upgrade pip \
- && pip install --no-cache-dir -r requirements.txt
+ && pip install --no-cache-dir -r requirements.txt \
+ && if [ "$LOCAL_SEMANTIC" = true ]; then pip install --no-cache-dir "sentence-transformers>=3.2,<6"; fi
 
 # Application code.
 COPY . .

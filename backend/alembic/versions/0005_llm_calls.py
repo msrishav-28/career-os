@@ -32,7 +32,7 @@ def upgrade() -> None:
     op.execute(
         """
         CREATE TABLE IF NOT EXISTS llm_calls (
-          id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           user_id UUID NOT NULL,
           provider TEXT NOT NULL,             -- 'anthropic' | 'openai'
           tier TEXT NOT NULL,                 -- 'triage' | 'outbound' | 'batch' | 'embed'

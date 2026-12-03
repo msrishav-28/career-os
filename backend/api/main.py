@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 
 from config.settings import settings
-from db.session import get_db_session
+from db.session import open_db_session
 from services import redis_service
 
 # Sentry is optional — if the package isn't installed, the rest of the
@@ -71,6 +71,7 @@ _SENSITIVE_HEADER_NAMES = {
 }
 _SENSITIVE_PATH_PREFIXES = (
     "/auth/",
+    "/api/network/",
     "/api/account/sessions",
     "/api/profile/store",
     "/api/onboarding/resume",
@@ -120,7 +121,7 @@ if settings.SENTRY_DSN and sentry_sdk is not None:
 # ---------------------------------------------------------------------------
 app = FastAPI(
     title="CareerOS API",
-    description="AI-powered career acceleration and startup validation platform",
+    description="Personal career CRM and local network recommendations",
     version="1.0.0",
 )
 
@@ -238,12 +239,13 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 # Routers
 # ---------------------------------------------------------------------------
 from api.routes import contacts, campaigns, messages, opportunities, profile, analytics, tasks  # noqa: E402
-from api.routes import system, onboarding, webhooks, feature_flags, admin, account  # noqa: E402
+from api.routes import network, system, onboarding, webhooks, feature_flags, admin, account  # noqa: E402
 
 # /auth/* endpoints used to mount a custom-JWT login/register router.
 # That code is gone — Supabase Auth owns identity now and the frontend
 # talks to ``supabase.auth.signInWith*`` directly. Calls to the old
 # paths return 404, which is the correct signal.
+app.include_router(network.router, prefix="/api/network", tags=["network"])
 app.include_router(profile.router, prefix="/api/profile", tags=["profile"])
 app.include_router(contacts.router, prefix="/api/contacts", tags=["contacts"])
 app.include_router(campaigns.router, prefix="/api/campaigns", tags=["campaigns"])
@@ -297,7 +299,7 @@ async def _check_redis() -> bool:
 
 
 @app.get("/health")
-async def health_check(session: AsyncSession = Depends(get_db_session)):
+async def health_check(session: AsyncSession = Depends(open_db_session)):
     """Health check (DB + Redis) with per-dependency timeouts."""
     db_ok, redis_ok = await asyncio.gather(_check_db(session), _check_redis())
     status_str = "healthy" if db_ok and redis_ok else "degraded"

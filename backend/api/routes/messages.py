@@ -13,6 +13,7 @@ Implements every endpoint from API_CONTRACTS.md §2 (Message Approval Flow):
   - GET  /messages/pending         — Get pending drafts (API_CONTRACTS format)
   - GET  /messages/approval-queue  — Get approval queue
 """
+import asyncio
 from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends
 from models import MessageCreate, MessageUpdate, MessageStatus, Platform
 from db import contacts_repo, messages_repo
@@ -67,7 +68,7 @@ async def generate_message(
         raise HTTPException(status_code=404, detail="Contact not found")
 
     crew = OutreachCrew(current_user["id"])
-    result = crew.generate_outreach(contact, context)
+    result = await asyncio.to_thread(crew.generate_outreach, contact, context)
 
     return {"success": True, "data": {"drafts": result, "contact_id": contact_id}}
 

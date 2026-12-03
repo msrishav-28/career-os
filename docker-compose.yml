@@ -1,38 +1,10 @@
-# CareerOS local-development stack.
-#
-# Services: postgres + pgvector, redis, backend (FastAPI), worker
-# (Celery), beat (Celery scheduler), frontend (Next.js).
-#
-# Phase-2 changes from the previous compose:
-#   - Postgres image switched to ankane/pgvector (Postgres 16 + the
-#     pgvector extension preinstalled), so the 0001 baseline
-#     `CREATE EXTENSION vector` migration succeeds out of the box.
-#   - Dropped the setup_db.sql init mount. Alembic is the single source
-#     of schema truth; the backend container runs `alembic upgrade head`
-#     before uvicorn (see scripts/entrypoint.sh).
-#   - Dropped the legacy NextAuth + DATABASE_URL env vars on the
-#     frontend service; the only frontend vars Next.js needs are
-#     NEXT_PUBLIC_* (Supabase URL + anon key + API URL).
-#   - Backend env block extended with SUPABASE_* and ANTHROPIC_API_KEY
-#     so the new Phase-2 modules (auth/supabase.py, llm/router.py)
-#     work end-to-end.
-#
-# Usage:
-#   docker-compose up -d
-#   docker-compose logs -f backend
-
-version: '3.9'
-
 services:
   postgres:
-    # ankane/pgvector ships pgvector + uuid-ossp + Postgres 16 in one image.
-    image: ankane/pgvector:v0.5.1
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_DB: careeros
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-    ports:
-      - "5432:5432"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Initialize the root .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -43,8 +15,6 @@ services:
 
   redis:
     image: redis:7-alpine
-    ports:
-      - "6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -54,25 +24,30 @@ services:
       retries: 5
 
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        LOCAL_SEMANTIC: ${LOCAL_SEMANTIC:-false}
     # Run migrations before serving. Idempotent; safe to re-run.
     command: >
-      sh -c "alembic upgrade head &&
+      sh -c "alembic upgrade head && python -m scripts.ensure_owner &&
              uvicorn api.main:app --host 0.0.0.0 --port 8000"
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
+      - OWNER_API_TOKEN=${OWNER_API_TOKEN:-}
+      - NETWORK_RECOMMENDATION_EMBEDDING_MODEL=${NETWORK_RECOMMENDATION_EMBEDDING_MODEL:-}
       # LLM
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
-      # Supabase (Auth + Storage). Optional locally — the backend falls
-      # back to the legacy JWT verifier when SUPABASE_JWT_SECRET is unset.
+      # Optional Supabase sign-in for the configured owner.
       - SUPABASE_URL=${SUPABASE_URL:-}
       - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-}
       - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY:-}
       - SUPABASE_JWT_SECRET=${SUPABASE_JWT_SECRET:-}
       # Database / cache
-      - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://postgres:postgres@postgres:5432/careeros}
+      - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/careeros}
+      - OWNER_USER_ID=${OWNER_USER_ID:?Configure the instance owner}
       - REDIS_URL=redis://redis:6379/0
       # Security
       - SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-me}
@@ -100,14 +75,16 @@ services:
       retries: 3
 
   celery-worker:
+    profiles: [automation]
     build: ./backend
-    command: celery -A tasks.celery_app worker --loglevel=info --pool=solo
+    command: celery -A tasks.celery_app worker -Q agents,scheduled --loglevel=info --pool=solo
     environment:
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - SUPABASE_URL=${SUPABASE_URL:-}
       - SUPABASE_JWT_SECRET=${SUPABASE_JWT_SECRET:-}
-      - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://postgres:postgres@postgres:5432/careeros}
+      - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/careeros}
+      - OWNER_USER_ID=${OWNER_USER_ID:?Configure the instance owner}
       - REDIS_URL=redis://redis:6379/0
       - SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-me}
       - ENVIRONMENT=${ENVIRONMENT:-development}
@@ -120,25 +97,8 @@ services:
       - ./backend:/app
     restart: unless-stopped
 
-  celery-beat:
-    build: ./backend
-    # Persist the beat schedule across restarts so a container bounce
-    # doesn't lose scheduled jobs.
-    command: celery -A tasks.celery_app beat --loglevel=info --schedule=/tmp/celerybeat-schedule
-    environment:
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
-      - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://postgres:postgres@postgres:5432/careeros}
-      - REDIS_URL=redis://redis:6379/0
-      - SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-me}
-    depends_on:
-      redis:
-        condition: service_healthy
-    volumes:
-      - ./backend:/app
-    restart: unless-stopped
-
   frontend:
+    profiles: [ui]
     build:
       context: ./frontend
       args:
@@ -148,7 +108,7 @@ services:
         NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
         NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       # Runtime env. NEXT_PUBLIC_* are also read at runtime by SSR.
       - NEXT_PUBLIC_API_URL=http://backend:8000
